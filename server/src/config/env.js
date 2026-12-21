@@ -15,6 +15,8 @@ const envSchema = z.object({
 
   MONGODB_URI: z.string().min(1),
   CLIENT_ORIGINS: z.string().min(1),
+  /** Optional. When set, the API also serves the built React app from this folder. */
+  CLIENT_DIST_DIR: z.string().optional(),
 
   JWT_ACCESS_SECRET: z.string().min(32, 'must be at least 32 characters'),
   JWT_REFRESH_SECRET: z.string().min(32, 'must be at least 32 characters'),
