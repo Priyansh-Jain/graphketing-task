@@ -34,7 +34,8 @@ const productSchema = new Schema(
   { timestamps: true },
 );
 
-// Full-text search; a match in the name ranks higher than one in the description.
+// Full-text search over name and description. The weights set the relevance score of a match
+// (name counts five times as much); the catalogue does not sort by that score yet.
 productSchema.index(
   { name: 'text', description: 'text' },
   { weights: { name: 5, description: 1 } },

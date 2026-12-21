@@ -15,7 +15,20 @@ export async function getCart(userId) {
   const cart = await Cart.findOne({ user: userId })
     .populate('items.product', PRODUCT_FIELDS)
     .lean();
-  return toCartView(cart?.items ?? []);
+  const lines = cart?.items ?? [];
+  const availableLines = lines.filter(isAvailable);
+
+  // A product that was removed from the store also leaves the stored cart. Otherwise the
+  // customer would have an invisible line that makes every attempt to check out fail.
+  if (availableLines.length < lines.length) {
+    const availableIds = availableLines.map(({ product }) => product._id);
+    await Cart.updateOne(
+      { user: userId },
+      { $pull: { items: { product: { $nin: availableIds } } } },
+    );
+  }
+
+  return toCartView(availableLines);
 }
 
 /** Prices a guest's local cart. Nothing is stored: the items come from the browser. */
@@ -96,22 +109,22 @@ export async function mergeGuestCart(userId, guestItems) {
   return getCart(userId);
 }
 
+/** False for a line whose product no longer exists or was removed from the store. */
+const isAvailable = ({ product }) => Boolean(product) && !product.isDeleted;
+
 function toCartView(lines) {
-  const items = lines
-    // A product that was removed from the store silently drops out of the cart.
-    .filter(({ product }) => product && !product.isDeleted)
-    .map(({ product, quantity }) => ({
-      product: {
-        _id: product._id,
-        name: product.name,
-        slug: product.slug,
-        price: product.price,
-        image: product.images[0] ?? null,
-        stock: product.stock,
-      },
-      quantity,
-      lineTotal: product.price * quantity,
-    }));
+  const items = lines.filter(isAvailable).map(({ product, quantity }) => ({
+    product: {
+      _id: product._id,
+      name: product.name,
+      slug: product.slug,
+      price: product.price,
+      image: product.images[0] ?? null,
+      stock: product.stock,
+    },
+    quantity,
+    lineTotal: product.price * quantity,
+  }));
 
   const totals = calculateTotals(
     items.map(({ product, quantity }) => ({ price: product.price, quantity })),
