@@ -1,0 +1,3571 @@
+openapi: 3.0.3
+
+info:
+  title: Mini Store API
+  version: 1.0.0
+  description: |
+    REST API of the E-Commerce Mini Store: product catalogue, cart, orders, Stripe payments, reviews and an admin area.
+    When the API is running, this reference is served as an interactive page at `/api/docs`.
+
+    ## Conventions
+
+    - **Money**: every money value (`price`, `lineTotal`, `subtotal`, `shipping`, `total`, `revenue`, `minPrice`, `maxPrice`) is an integer number of US cents. `1999` means $19.99.
+    - **Shipping**: 499 flat, free when the subtotal is 5000 or more (and 0 for an empty cart).
+    - **Ids**: MongoDB ObjectIds, 24 hexadecimal characters. Send them exactly as the API returned them (lower case).
+    - **Dates**: ISO 8601 strings in UTC, for example `2026-12-21T11:27:47.515Z`.
+    - **Request bodies**: JSON (`Content-Type: application/json`, at most 100 kB). The only exception is the image upload, which is `multipart/form-data`. Fields that an endpoint does not know are dropped, not rejected.
+    - **Lists**: paginated endpoints take `page` (default 1) and `limit` (default 12, at most 100) and return a `pagination` object next to `data`.
+
+    ## Response envelope
+
+    Every success response has the shape
+
+    ```json
+    { "success": true, "message": "optional text", "data": {}, "pagination": {} }
+    ```
+
+    `message`, `data` and `pagination` are left out when they do not apply.
+    Every error response has the shape
+
+    ```json
+    { "success": false, "message": "Validation failed", "errors": [{ "field": "email", "message": "Enter a valid email address" }] }
+    ```
+
+    `errors` is present only when single fields can be blamed (validation). `field` is the dot-separated path of the value
+    inside the params, query or body (`shippingAddress.city`, `items.0.quantity`); it is an empty string when a rule concerns the whole body.
+    The Stripe webhook is the one endpoint that does not use the success envelope.
+
+    ## Authentication
+
+    `POST /auth/register` and `POST /auth/login` return an **access token** (JWT, valid for 15 minutes) in the JSON body
+    and set a **refresh token** (JWT, valid for 7 days) in the `refreshToken` cookie. The cookie is `HttpOnly`, `SameSite=Strict`,
+    limited to the path `/api/auth`, and `Secure` in production.
+
+    - Protected endpoints need the header `Authorization: Bearer <accessToken>`.
+    - When the access token has expired, call `POST /auth/refresh`. The browser sends the cookie by itself (send the request with credentials). The call returns a new access token and replaces the cookie: every refresh token works once.
+    - The user is loaded from the database on every authenticated request, so a deactivated account is locked out at once, even with a valid access token.
+    - There are two roles: `customer` (given on registration) and `admin`. Operations marked **Admin only** answer `403` to customers.
+
+    ## Errors any endpoint can return
+
+    | Status | `message` | When |
+    | --- | --- | --- |
+    | 400 | `Request body is not valid JSON` | The JSON body cannot be parsed. |
+    | 403 | `Origin <origin> is not allowed by CORS` | A browser request from an origin that is not on the server's allow-list. |
+    | 404 | `Route <METHOD> <path> does not exist` | No such endpoint. |
+    | 413 | `Request body is too large` | The JSON body is larger than 100 kB. |
+    | 500 | `Something went wrong. Please try again later.` | Unexpected server error. Details are logged, never returned. |
+
+servers:
+  - url: /api
+    description: The API that serves this document
+
+tags:
+  - name: Auth
+    description: Registration, login and session handling. All endpoints share one rate limiter.
+  - name: Users
+    description: The signed-in user's own profile.
+  - name: Categories
+    description: Product categories (read only).
+  - name: Products
+    description: Public catalogue, and product management for admins.
+  - name: Reviews
+    description: Product ratings and reviews written by customers who received the product.
+  - name: Cart
+    description: The stored cart of a signed-in user, and price quotes for a guest's local cart.
+  - name: Orders
+    description: Placing, reading and cancelling the signed-in user's orders.
+  - name: Payments
+    description: Stripe payment intents and the Stripe webhook.
+  - name: Uploads
+    description: Product image upload for admins.
+  - name: Admin
+    description: Dashboard figures and management of all users and orders. Every endpoint is admin only.
+  - name: Health
+    description: Liveness check.
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Check that the API is running
+      description: Answers as soon as the process accepts requests. It does not query the database.
+      security: []
+      responses:
+        '200':
+          description: The API is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                success: true
+                message: API is healthy
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Create a customer account
+      description: |
+        Creates an account with the role `customer` and signs it in: the response carries an access token
+        and sets the refresh-token cookie. The email is trimmed and lower-cased before it is stored.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              name: Jane Doe
+              email: jane@example.com
+              password: correct-horse-battery
+      responses:
+        '201':
+          description: Account created and signed in.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+              example:
+                success: true
+                message: Account created
+                data:
+                  user:
+                    _id: '6b2921c451e5c50784716a10'
+                    name: Jane Doe
+                    email: jane@example.com
+                    role: customer
+                    isActive: true
+                    createdAt: '2026-12-21T12:55:32.104Z'
+                    updatedAt: '2026-12-21T12:55:32.104Z'
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiY3VzdG9tZXIifQ.signature
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: An account with this email already exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: An account with this email already exists
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Log in with email and password
+      description: |
+        Returns an access token and sets the refresh-token cookie.
+        A user has one valid refresh token at a time, so logging in replaces the refresh token of an earlier login.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: customer@ministore.dev
+              password: your-password
+      responses:
+        '200':
+          description: Logged in.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+              example:
+                success: true
+                message: Logged in
+                data:
+                  user:
+                    _id: '6b290d3351e5c50784716807'
+                    name: Demo Customer
+                    email: customer@ministore.dev
+                    role: customer
+                    address:
+                      line1: 221B Baker Street
+                      city: San Francisco
+                      state: CA
+                      postalCode: '94107'
+                      country: United States
+                    isActive: true
+                    createdAt: '2026-12-21T11:27:47.488Z'
+                    updatedAt: '2026-12-21T12:14:25.402Z'
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiY3VzdG9tZXIifQ.signature
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Unknown email or wrong password. The answer is the same for both, so emails cannot be probed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Invalid email or password
+        '403':
+          description: The credentials are correct, but the account has been deactivated by an admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: This account has been deactivated
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshSession
+      summary: Exchange the refresh-token cookie for a new access token
+      description: |
+        Takes no body: the refresh token is read from the `refreshToken` cookie.
+
+        **Rotation.** Every refresh token can be used exactly once. A successful call issues a new refresh token,
+        stores its SHA-256 hash as the user's current token and replaces the cookie.
+
+        **Reuse detection.** If a correctly signed refresh token is presented that is not the user's current one
+        (it was used before, or a later login replaced it), the token is treated as possibly stolen: the stored token is cleared,
+        so the current token stops working as well and the user has to log in again.
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: A new access token, and a new refresh token in the cookie. This response has no `message`.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+              example:
+                success: true
+                data:
+                  user:
+                    _id: '6b290d3351e5c50784716807'
+                    name: Demo Customer
+                    email: customer@ministore.dev
+                    role: customer
+                    isActive: true
+                    createdAt: '2026-12-21T11:27:47.488Z'
+                    updatedAt: '2026-12-21T12:30:45.293Z'
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiY3VzdG9tZXIifQ.signature
+        '401':
+          description: |
+            No usable session. `message` is one of:
+            - `No active session`: the cookie is missing.
+            - `Invalid or expired token`: the token has a bad signature or is older than 7 days.
+            - `Your session has expired. Please log in again.`: the token is not the current one (already used, replaced, or logged out) or the account is deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Your session has expired. Please log in again.
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Log out
+      description: |
+        Invalidates the refresh token found in the cookie and clears the cookie. Takes no body and needs no access token.
+        It answers `200` also when there is no cookie. An access token that was already issued stays valid until it expires (15 minutes at most).
+      security:
+        - {}
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Logged out. The `refreshToken` cookie is cleared.
+          headers:
+            Set-Cookie:
+              description: Clears the `refreshToken` cookie.
+              schema:
+                type: string
+              example: refreshToken=; Path=/api/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Strict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                success: true
+                message: Logged out
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change the signed-in user's password
+      description: |
+        Checks the current password, stores the new one and starts a fresh session: the response carries a new access token
+        and replaces the refresh-token cookie. The previous refresh token stops working, which signs out any other device.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+            example:
+              currentPassword: correct-horse-battery
+              newPassword: even-better-staple-42
+      responses:
+        '200':
+          description: Password changed. A new session replaces the old one.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+              example:
+                success: true
+                message: Password changed
+                data:
+                  user:
+                    _id: '6b2921c451e5c50784716a10'
+                    name: Jane Doe
+                    email: jane@example.com
+                    role: customer
+                    isActive: true
+                    createdAt: '2026-12-21T12:55:32.104Z'
+                    updatedAt: '2026-12-21T13:01:10.871Z'
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiY3VzdG9tZXIifQ.signature
+        '400':
+          description: The body failed validation, or the current password is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Current password is incorrect
+                errors:
+                  - field: currentPassword
+                    message: Current password is incorrect
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /users/me:
+    get:
+      tags: [Users]
+      operationId: getMe
+      summary: Get the signed-in user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The signed-in user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+              example:
+                success: true
+                data:
+                  _id: '6b290d3351e5c50784716807'
+                  name: Demo Customer
+                  email: customer@ministore.dev
+                  role: customer
+                  address:
+                    line1: 221B Baker Street
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  isActive: true
+                  createdAt: '2026-12-21T11:27:47.488Z'
+                  updatedAt: '2026-12-21T12:30:45.293Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Users]
+      operationId: updateMe
+      summary: Update the signed-in user's name or address
+      description: |
+        Send `name`, `address` or both. `address` replaces the stored address as a whole, so it must be complete.
+        Email, role and password cannot be changed here.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              name: Demo Customer
+              address:
+                line1: 221B Baker Street
+                line2: Flat 2
+                city: San Francisco
+                state: CA
+                postalCode: '94107'
+                country: United States
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+              example:
+                success: true
+                message: Profile updated
+                data:
+                  _id: '6b290d3351e5c50784716807'
+                  name: Demo Customer
+                  email: customer@ministore.dev
+                  role: customer
+                  address:
+                    line1: 221B Baker Street
+                    line2: Flat 2
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  isActive: true
+                  createdAt: '2026-12-21T11:27:47.488Z'
+                  updatedAt: '2026-12-21T13:02:40.019Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /categories:
+    get:
+      tags: [Categories]
+      operationId: listCategories
+      summary: List all categories
+      description: Sorted by name. Not paginated.
+      security: []
+      responses:
+        '200':
+          description: All categories.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Category'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c5078471680d'
+                    name: Electronics
+                    slug: electronics
+                    createdAt: '2026-12-21T11:27:47.501Z'
+                    updatedAt: '2026-12-21T11:27:47.501Z'
+                    __v: 0
+                  - _id: '6b290d3351e5c5078471680e'
+                    name: Fashion
+                    slug: fashion
+                    createdAt: '2026-12-21T11:27:47.501Z'
+                    updatedAt: '2026-12-21T11:27:47.501Z'
+                    __v: 0
+
+  /products:
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: Search and browse the catalogue
+      description: |
+        Search, filters, sorting and pagination combine freely. Deleted products are never returned.
+        `category` in each item is a `{ _id, name, slug }` object.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: search
+          in: query
+          description: |
+            Full-text search in product names and descriptions (MongoDB text search: it matches whole words, not parts of words;
+            with several words a product has to contain at least one). Results are ordered by `sort`, not by relevance.
+          schema:
+            type: string
+            maxLength: 80
+          example: laptop
+        - name: category
+          in: query
+          description: Category slug. An unknown slug gives an empty list, not an error.
+          schema:
+            $ref: '#/components/schemas/Slug'
+          example: electronics
+        - name: minPrice
+          in: query
+          description: Lowest price in cents, inclusive.
+          schema:
+            type: integer
+            minimum: 0
+          example: 2000
+        - name: maxPrice
+          in: query
+          description: Highest price in cents, inclusive.
+          schema:
+            type: integer
+            minimum: 0
+          example: 5000
+        - name: minRating
+          in: query
+          description: Only products whose `avgRating` is at least this value. `0` means no filter.
+          schema:
+            type: number
+            minimum: 0
+            maximum: 5
+          example: 4
+        - name: inStock
+          in: query
+          description: '`true` returns only products with stock above 0. `false` is the same as leaving the parameter out (no filter).'
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: sort
+          in: query
+          description: |
+            `newest`: latest first. `price_asc` / `price_desc`: by price. `rating`: highest `avgRating` first, then most reviews.
+          schema:
+            type: string
+            enum: [newest, price_asc, price_desc, rating]
+            default: newest
+      responses:
+        '200':
+          description: One page of products.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Product'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c50784716813'
+                    name: Apple MacBook Pro 14 Inch Space Grey
+                    slug: apple-macbook-pro-14-inch-space-grey
+                    description: "The MacBook Pro 14 Inch in Space Grey is a powerful and sleek laptop, featuring Apple's M1 Pro chip for exceptional performance and a stunning Retina display."
+                    price: 199999
+                    category:
+                      _id: '6b290d3351e5c5078471680d'
+                      name: Electronics
+                      slug: electronics
+                    images:
+                      - https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/1.webp
+                      - https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/2.webp
+                    stock: 25
+                    sku: LAP-APP-APP-078
+                    avgRating: 5
+                    reviewCount: 1
+                    isDeleted: false
+                    createdAt: '2026-12-21T11:27:47.515Z'
+                    updatedAt: '2026-12-21T12:08:37.112Z'
+                    __v: 0
+                pagination:
+                  page: 1
+                  limit: 12
+                  total: 36
+                  totalPages: 3
+        '400':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Products]
+      operationId: createProduct
+      summary: Create a product (admin)
+      description: |
+        **Admin only.**
+
+        If `slug` is left out it is generated from `name`; when that slug is already taken, a random suffix is appended.
+        A `slug` or `sku` that another product already uses (including a deleted product) gives `409`.
+        `images` are URLs, normally the ones returned by `POST /uploads/images`.
+
+        In this response `category` is the category **id** (a string), not the `{ _id, name, slug }` object the read endpoints return.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductCreateRequest'
+            example:
+              name: Walnut Desk Organiser
+              description: A solid walnut organiser with three compartments for pens, cables and a phone.
+              price: 3499
+              category: '6b290d3351e5c5078471680f'
+              images:
+                - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
+              stock: 40
+              sku: HOM-WAL-ORG-001
+      responses:
+        '201':
+          description: The created product. Note that `category` is an id here.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ProductWithCategoryId'
+              example:
+                success: true
+                message: Product created
+                data:
+                  _id: '6b29238a51e5c50784716a2c'
+                  name: Walnut Desk Organiser
+                  slug: walnut-desk-organiser
+                  description: A solid walnut organiser with three compartments for pens, cables and a phone.
+                  price: 3499
+                  category: '6b290d3351e5c5078471680f'
+                  images:
+                    - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
+                  stock: 40
+                  sku: HOM-WAL-ORG-001
+                  avgRating: 0
+                  reviewCount: 0
+                  isDeleted: false
+                  createdAt: '2026-12-21T13:03:06.412Z'
+                  updatedAt: '2026-12-21T13:03:06.412Z'
+                  __v: 0
+        '400':
+          description: The body failed validation, or `category` is not the id of an existing category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Category does not exist
+                errors:
+                  - field: category
+                    message: Category does not exist
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Another product already has this `slug` or `sku`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: A record with this sku already exists
+
+  /products/{idOrSlug}:
+    get:
+      tags: [Products]
+      operationId: getProduct
+      summary: Get one product by its slug
+      description: Public product pages are addressed by **slug**. A deleted product answers `404`.
+      security: []
+      parameters:
+        - name: idOrSlug
+          in: path
+          required: true
+          description: The product **slug** for this operation. In a validation error the field is called `slug`.
+          schema:
+            $ref: '#/components/schemas/Slug'
+          example: apple-macbook-pro-14-inch-space-grey
+      responses:
+        '200':
+          description: The product, with its category as a `{ _id, name, slug }` object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+              example:
+                success: true
+                data:
+                  _id: '6b290d3351e5c50784716813'
+                  name: Apple MacBook Pro 14 Inch Space Grey
+                  slug: apple-macbook-pro-14-inch-space-grey
+                  description: "The MacBook Pro 14 Inch in Space Grey is a powerful and sleek laptop, featuring Apple's M1 Pro chip for exceptional performance and a stunning Retina display."
+                  price: 199999
+                  category:
+                    _id: '6b290d3351e5c5078471680d'
+                    name: Electronics
+                    slug: electronics
+                  images:
+                    - https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/1.webp
+                    - https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/2.webp
+                  stock: 25
+                  sku: LAP-APP-APP-078
+                  avgRating: 5
+                  reviewCount: 1
+                  isDeleted: false
+                  createdAt: '2026-12-21T11:27:47.515Z'
+                  updatedAt: '2026-12-21T12:08:37.112Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Products]
+      operationId: updateProduct
+      summary: Update a product (admin)
+      description: |
+        **Admin only.** The product is addressed by **id**.
+
+        Send any subset of the product fields, at least one. `images` replaces the whole list.
+        Changing `price` does not change orders that were already placed: order lines keep their own price.
+        A deleted product answers `404`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: idOrSlug
+          in: path
+          required: true
+          description: The product **id** for this operation. In a validation error the field is called `id`.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductUpdateRequest'
+            example:
+              price: 2999
+              description: A solid walnut organiser with four compartments for pens, cables, cards and a phone.
+      responses:
+        '200':
+          description: The updated product, with its category as a `{ _id, name, slug }` object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+              example:
+                success: true
+                message: Product updated
+                data:
+                  _id: '6b29238a51e5c50784716a2c'
+                  name: Walnut Desk Organiser
+                  slug: walnut-desk-organiser
+                  description: A solid walnut organiser with four compartments for pens, cables, cards and a phone.
+                  price: 2999
+                  category:
+                    _id: '6b290d3351e5c5078471680f'
+                    name: Home & Kitchen
+                    slug: home-kitchen
+                  images:
+                    - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
+                  stock: 40
+                  sku: HOM-WAL-ORG-001
+                  avgRating: 0
+                  reviewCount: 0
+                  isDeleted: false
+                  createdAt: '2026-12-21T13:03:06.412Z'
+                  updatedAt: '2026-12-21T13:05:51.730Z'
+                  __v: 0
+        '400':
+          description: The id or the body failed validation, or `category` is not the id of an existing category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Validation failed
+                errors:
+                  - field: price
+                    message: Price must be in whole cents
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another product already has this `slug` or `sku`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: A record with this slug already exists
+    delete:
+      tags: [Products]
+      operationId: deleteProduct
+      summary: Delete a product (admin)
+      description: |
+        **Admin only.** The product is addressed by **id**.
+
+        This is a soft delete: the product is flagged `isDeleted` and disappears from the catalogue, from carts and from the
+        admin low-stock list, but the document stays, so past orders and reviews still refer to it.
+        Its `slug` and `sku` stay taken. Deleting it a second time answers `404`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: idOrSlug
+          in: path
+          required: true
+          description: The product **id** for this operation. In a validation error the field is called `id`.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      responses:
+        '200':
+          description: Deleted. There is no `data`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                success: true
+                message: Product deleted
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /products/{slug}/related:
+    get:
+      tags: [Products]
+      operationId: listRelatedProducts
+      summary: List related products
+      description: |
+        Up to 4 other products from the same category, best rated first. Not paginated.
+        In this response `category` is the category **id** (a string).
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: Slug of the product to find related products for.
+          schema:
+            $ref: '#/components/schemas/Slug'
+          example: apple-macbook-pro-14-inch-space-grey
+      responses:
+        '200':
+          description: Zero to four products.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 4
+                        items:
+                          $ref: '#/components/schemas/ProductWithCategoryId'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c50784716817'
+                    name: iPhone 13 Pro
+                    slug: iphone-13-pro
+                    description: The iPhone 13 Pro is a cutting-edge smartphone with a powerful camera system, high-performance chip, and stunning display. It offers advanced features for users who demand top-notch technology.
+                    price: 109999
+                    category: '6b290d3351e5c5078471680d'
+                    images:
+                      - https://cdn.dummyjson.com/product-images/smartphones/iphone-13-pro/1.webp
+                    stock: 60
+                    sku: SMA-APP-IPH-123
+                    avgRating: 5
+                    reviewCount: 1
+                    isDeleted: false
+                    createdAt: '2026-12-21T11:23:47.515Z'
+                    updatedAt: '2026-12-21T11:27:48.077Z'
+                    __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /products/{id}/stock:
+    patch:
+      tags: [Products]
+      operationId: updateStock
+      summary: Set the stock of a product (admin)
+      description: |
+        **Admin only.** Sets the stock to an absolute number (it is not an increment). Use it to restock.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Product id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStockRequest'
+            example:
+              stock: 50
+      responses:
+        '200':
+          description: The updated product, with its category as a `{ _id, name, slug }` object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+              example:
+                success: true
+                message: Stock updated
+                data:
+                  _id: '6b29238a51e5c50784716a2c'
+                  name: Walnut Desk Organiser
+                  slug: walnut-desk-organiser
+                  description: A solid walnut organiser with four compartments for pens, cables, cards and a phone.
+                  price: 2999
+                  category:
+                    _id: '6b290d3351e5c5078471680f'
+                    name: Home & Kitchen
+                    slug: home-kitchen
+                  images:
+                    - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
+                  stock: 50
+                  sku: HOM-WAL-ORG-001
+                  avgRating: 0
+                  reviewCount: 0
+                  isDeleted: false
+                  createdAt: '2026-12-21T13:03:06.412Z'
+                  updatedAt: '2026-12-21T13:06:12.268Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /products/{productId}/reviews:
+    get:
+      tags: [Reviews]
+      operationId: listProductReviews
+      summary: List the reviews of a product
+      description: |
+        Newest first. `user` in each review is `{ _id, name }`.
+        An id that belongs to no product gives an empty list, not `404`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of reviews.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ReviewWithAuthor'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c5078471687c'
+                    user:
+                      _id: '6b290d3351e5c50784716808'
+                      name: Aarav Sharma
+                    product: '6b290d3351e5c50784716813'
+                    rating: 5
+                    comment: Exactly as described and it arrived quickly. Would buy again.
+                    createdAt: '2026-12-21T11:27:47.737Z'
+                    updatedAt: '2026-12-21T11:27:47.737Z'
+                    __v: 0
+                pagination:
+                  page: 1
+                  limit: 12
+                  total: 1
+                  totalPages: 1
+        '400':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Reviews]
+      operationId: createReview
+      summary: Review a product
+      description: |
+        **Who may review:** a signed-in user who has at least one order with status `delivered` that contains this product.
+        Each user can review a product once (a unique database index backs this up).
+
+        The product's `avgRating` and `reviewCount` are recalculated in the same database transaction as the new review.
+        In this response `user` is the author's id (a string).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCreateRequest'
+            example:
+              rating: 5
+              comment: Good quality for the price. Happy with it.
+      responses:
+        '201':
+          description: The created review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewResponse'
+              example:
+                success: true
+                message: Review posted
+                data:
+                  _id: '6b290d3451e5c507847168e5'
+                  user: '6b290d3351e5c50784716807'
+                  product: '6b290d3351e5c50784716827'
+                  rating: 5
+                  comment: Good quality for the price. Happy with it.
+                  createdAt: '2026-12-21T11:27:48.184Z'
+                  updatedAt: '2026-12-21T11:27:48.184Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The user has no delivered order that contains this product.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: You can review a product once it has been delivered to you
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The user has already reviewed this product. Use `PATCH /reviews/{id}` to change the review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: You have already reviewed this product
+
+  /products/{productId}/reviews/summary:
+    get:
+      tags: [Reviews]
+      operationId: getRatingSummary
+      summary: Get the rating summary of a product
+      description: |
+        Average rating (rounded to one decimal), number of reviews and number of reviews per star value.
+        An id that belongs to no product gives a summary of zeros, not `404`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: The rating summary.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RatingSummary'
+              example:
+                success: true
+                data:
+                  avgRating: 4.3
+                  reviewCount: 3
+                  distribution:
+                    '1': 0
+                    '2': 0
+                    '3': 0
+                    '4': 2
+                    '5': 1
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /products/{productId}/reviews/mine:
+    get:
+      tags: [Reviews]
+      operationId: getMyReviewStatus
+      summary: Get the signed-in user's review of a product
+      description: |
+        Tells a product page whether to show the review form. `review` is the user's own review of the product or `null`.
+        `canReview` is `true` when the user has a delivered order containing the product and has not reviewed it yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: The user's review, if any, and whether they may write one.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MyReviewStatus'
+              examples:
+                reviewed:
+                  summary: The user has reviewed the product
+                  value:
+                    success: true
+                    data:
+                      review:
+                        _id: '6b290d3451e5c507847168de'
+                        user: '6b290d3351e5c50784716807'
+                        product: '6b290d3351e5c50784716822'
+                        rating: 3
+                        comment: Does the job, but nothing special.
+                        createdAt: '2026-12-21T11:27:48.160Z'
+                        updatedAt: '2026-12-21T11:27:48.160Z'
+                        __v: 0
+                      canReview: false
+                notReviewed:
+                  summary: No review yet, and the product has not been delivered to the user
+                  value:
+                    success: true
+                    data:
+                      review: null
+                      canReview: false
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reviews/{id}:
+    patch:
+      tags: [Reviews]
+      operationId: updateReview
+      summary: Edit your own review
+      description: |
+        Send `rating`, `comment` or both. Only the author can edit a review: for anyone else, admins included, the answer is `404`.
+        The product's `avgRating` and `reviewCount` are recalculated in the same transaction.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Review id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewUpdateRequest'
+            example:
+              rating: 4
+      responses:
+        '200':
+          description: The updated review. `user` is the author's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewResponse'
+              example:
+                success: true
+                message: Review updated
+                data:
+                  _id: '6b290d3451e5c507847168e5'
+                  user: '6b290d3351e5c50784716807'
+                  product: '6b290d3351e5c50784716827'
+                  rating: 4
+                  comment: Good quality for the price. Happy with it.
+                  createdAt: '2026-12-21T11:27:48.184Z'
+                  updatedAt: '2026-12-21T12:09:51.068Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Reviews]
+      operationId: deleteReview
+      summary: Delete a review
+      description: |
+        The author can delete their own review. An admin can delete any review.
+        The product's `avgRating` and `reviewCount` are recalculated in the same transaction.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Review id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      responses:
+        '200':
+          description: Deleted. There is no `data`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                success: true
+                message: Review deleted
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /cart/quote:
+    post:
+      tags: [Cart]
+      operationId: quoteCart
+      summary: Price a guest cart
+      description: |
+        For visitors who are not logged in and keep their cart in the browser. The lines are priced from the current product data
+        and returned as the same cart view as `GET /cart`. Nothing is stored.
+
+        Lines whose product does not exist or was deleted are left out of the answer. Stock is not checked here:
+        each line carries the product's current `stock`, so the client can compare it with the quantity.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestCartRequest'
+            example:
+              items:
+                - productId: '6b290d3351e5c5078471682a'
+                  quantity: 1
+      responses:
+        '200':
+          description: The priced cart.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              examples:
+                cart:
+                  $ref: '#/components/examples/Cart'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /cart:
+    get:
+      tags: [Cart]
+      operationId: getCart
+      summary: Get the signed-in user's cart
+      description: |
+        The stored cart holds only product ids and quantities. Prices, line totals, shipping and the total are calculated
+        from the current product data on every call. Products that were deleted from the store are left out.
+        A user without a cart gets an empty cart view.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The cart.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              examples:
+                cart:
+                  $ref: '#/components/examples/Cart'
+                empty:
+                  summary: Empty cart
+                  value:
+                    success: true
+                    data:
+                      items: []
+                      itemCount: 0
+                      subtotal: 0
+                      shipping: 0
+                      total: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /cart/merge:
+    post:
+      tags: [Cart]
+      operationId: mergeGuestCart
+      summary: Merge a guest cart into the stored cart
+      description: |
+        Call it once right after login or registration with the cart the visitor built as a guest.
+
+        For every line the quantity is added to the quantity already in the stored cart, then capped at the product's stock.
+        Lines whose product does not exist, was deleted or is out of stock are skipped without an error.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestCartRequest'
+            example:
+              items:
+                - productId: '6b290d3351e5c5078471682a'
+                  quantity: 1
+      responses:
+        '200':
+          description: The cart after the merge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              examples:
+                cart:
+                  $ref: '#/components/examples/Cart'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      operationId: addCartItem
+      summary: Add a product to the cart
+      description: |
+        Adds `quantity` units. If the product is already in the cart, the quantities are added together.
+        The resulting quantity may not exceed the product's stock. The cart is created on first use.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CartItemRequest'
+            example:
+              productId: '6b290d3351e5c5078471682a'
+              quantity: 1
+      responses:
+        '200':
+          description: The updated cart.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              example:
+                success: true
+                message: Added to cart
+                data:
+                  items:
+                    - product:
+                        _id: '6b290d3351e5c5078471682a'
+                        name: Classic Sun Glasses
+                        slug: classic-sun-glasses
+                        price: 2499
+                        image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                        stock: 15
+                      quantity: 1
+                      lineTotal: 2499
+                  itemCount: 1
+                  subtotal: 2499
+                  shipping: 499
+                  total: 2998
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InsufficientStock'
+
+  /cart/items/{productId}:
+    patch:
+      tags: [Cart]
+      operationId: setCartItemQuantity
+      summary: Set the quantity of a product in the cart
+      description: Replaces the quantity of a line that is already in the cart. To remove the line, use `DELETE`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetQuantityRequest'
+            example:
+              quantity: 3
+      responses:
+        '200':
+          description: The updated cart. This response has no `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              example:
+                success: true
+                data:
+                  items:
+                    - product:
+                        _id: '6b290d3351e5c5078471682a'
+                        name: Classic Sun Glasses
+                        slug: classic-sun-glasses
+                        price: 2499
+                        image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                        stock: 15
+                      quantity: 3
+                      lineTotal: 7497
+                  itemCount: 3
+                  subtotal: 7497
+                  shipping: 0
+                  total: 7497
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: |
+            `Product not found`: the product does not exist or was deleted.
+            `This product is not in your cart`: the product exists, but the cart has no line for it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: This product is not in your cart
+        '409':
+          $ref: '#/components/responses/InsufficientStock'
+    delete:
+      tags: [Cart]
+      operationId: removeCartItem
+      summary: Remove a product from the cart
+      description: Removes the whole line. It answers `200` with the cart also when the product was not in the cart.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: The updated cart.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+              example:
+                success: true
+                message: Removed from cart
+                data:
+                  items: []
+                  itemCount: 0
+                  subtotal: 0
+                  shipping: 0
+                  total: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /orders:
+    post:
+      tags: [Orders]
+      operationId: placeOrder
+      summary: Place an order from the cart
+      description: |
+        Turns the signed-in user's stored cart into an order with status `pending`. The body carries only the shipping address:
+        items, prices and totals come from the cart and the database, never from the client.
+
+        Everything happens in one database transaction:
+        1. For each cart line the stock is reduced with an atomic update that only matches while enough stock is left.
+        2. The order is created. Each line is a snapshot of the product's name, unit price and first image at this moment.
+        3. The cart is emptied.
+
+        If any line cannot be reserved, nothing is changed and the answer is `409`. When two customers order the last unit
+        at the same moment, exactly one of them gets `201`.
+
+        Next step: `POST /orders/{id}/payment-intent`. An order that is still `pending` 30 minutes after it was placed
+        is cancelled automatically and its items go back into stock.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceOrderRequest'
+            example:
+              shippingAddress:
+                fullName: Demo Customer
+                line1: 221B Baker Street
+                city: San Francisco
+                state: CA
+                postalCode: '94107'
+                country: United States
+      responses:
+        '201':
+          description: The new order. `user` and each line's `product` are ids.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+              example:
+                success: true
+                message: Order placed
+                data:
+                  _id: '6b2924f051e5c50784716a41'
+                  user: '6b290d3351e5c50784716807'
+                  items:
+                    - product: '6b290d3351e5c5078471682a'
+                      name: Classic Sun Glasses
+                      price: 2499
+                      quantity: 1
+                      image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                  shippingAddress:
+                    fullName: Demo Customer
+                    line1: 221B Baker Street
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  subtotal: 2499
+                  shipping: 499
+                  total: 2998
+                  status: pending
+                  createdAt: '2026-12-21T13:09:04.230Z'
+                  updatedAt: '2026-12-21T13:09:04.230Z'
+                  __v: 0
+        '400':
+          description: The shipping address failed validation, or the cart is empty (`Your cart is empty`, without `errors`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Your cart is empty
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |
+            A cart line could not be reserved, so no order was created and no stock was changed. `message` is one of:
+            - `Sorry, "<name>" just sold out`: the stock is 0.
+            - `Only <n> of "<name>" left in stock`: less stock than the quantity in the cart.
+            - `A product in your cart is no longer available`: the product was deleted. `GET /cart` no longer shows such a line, but it stays in the stored cart until it is removed with `DELETE /cart/items/{productId}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Sorry, "Table Lamp" just sold out
+    get:
+      tags: [Orders]
+      operationId: listMyOrders
+      summary: List the signed-in user's orders
+      description: |
+        Newest first. Only the caller's own orders, also for an admin (admins list all orders with `GET /admin/orders`).
+        `user` and each line's `product` are ids.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of orders.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Order'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c50784716869'
+                    user: '6b290d3351e5c50784716807'
+                    items:
+                      - product: '6b290d3351e5c50784716829'
+                        name: Dress Pea
+                        price: 4999
+                        quantity: 1
+                        image: https://cdn.dummyjson.com/product-images/womens-dresses/dress-pea/1.webp
+                      - product: '6b290d3351e5c5078471682a'
+                        name: Classic Sun Glasses
+                        price: 2499
+                        quantity: 2
+                        image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                    shippingAddress:
+                      fullName: Demo Customer
+                      line1: 221B Baker Street
+                      city: San Francisco
+                      state: CA
+                      postalCode: '94107'
+                      country: United States
+                    subtotal: 9997
+                    shipping: 0
+                    total: 9997
+                    status: shipped
+                    paidAt: '2026-12-21T11:27:47.621Z'
+                    createdAt: '2026-12-21T11:27:47.621Z'
+                    updatedAt: '2026-12-21T12:11:15.874Z'
+                    __v: 0
+                pagination:
+                  page: 1
+                  limit: 12
+                  total: 6
+                  totalPages: 1
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      operationId: getOrder
+      summary: Get one order
+      description: |
+        A customer can read their own orders; an admin can read any order. Somebody else's order answers `404`,
+        exactly like an order that does not exist, so ids cannot be probed.
+
+        Here `user` is `{ _id, name, email }` and each line's `product` is `{ _id, slug }`, so a client can link to the product page.
+        Name, price and image of a line are the snapshot taken when the order was placed.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Order id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/OrderDetail'
+              example:
+                success: true
+                data:
+                  _id: '6b290d3351e5c50784716869'
+                  user:
+                    _id: '6b290d3351e5c50784716807'
+                    name: Demo Customer
+                    email: customer@ministore.dev
+                  items:
+                    - product:
+                        _id: '6b290d3351e5c50784716829'
+                        slug: dress-pea
+                      name: Dress Pea
+                      price: 4999
+                      quantity: 1
+                      image: https://cdn.dummyjson.com/product-images/womens-dresses/dress-pea/1.webp
+                    - product:
+                        _id: '6b290d3351e5c5078471682a'
+                        slug: classic-sun-glasses
+                      name: Classic Sun Glasses
+                      price: 2499
+                      quantity: 2
+                      image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                  shippingAddress:
+                    fullName: Demo Customer
+                    line1: 221B Baker Street
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  subtotal: 9997
+                  shipping: 0
+                  total: 9997
+                  status: shipped
+                  paidAt: '2026-12-21T11:27:47.621Z'
+                  createdAt: '2026-12-21T11:27:47.621Z'
+                  updatedAt: '2026-12-21T12:11:15.874Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{id}/cancel:
+    post:
+      tags: [Orders]
+      operationId: cancelOrder
+      summary: Cancel your own order
+      description: |
+        **Who and when:** only the user who placed the order, and only while its status is `pending` or `paid`, that is,
+        before it ships. Anyone else gets `404`, admins included (there is no admin cancel endpoint). Takes no body.
+
+        The status becomes `cancelled`, `cancelledAt` is set and the items are put back into stock, all in one transaction.
+        The status check is part of the same atomic update, so an order cannot be cancelled and restocked twice.
+
+        After the transaction the payment is released: a paid order is refunded through Stripe, and the payment intent of
+        an unpaid order is cancelled. If that Stripe call fails, the order stays cancelled and the failure is only logged.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Order id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      responses:
+        '200':
+          description: The cancelled order. `user` and each line's `product` are ids.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+              example:
+                success: true
+                message: Order cancelled
+                data:
+                  _id: '6b291657f82d672bf82d8b40'
+                  user: '6b290d3351e5c50784716807'
+                  items:
+                    - product: '6b290d3351e5c50784716813'
+                      name: Apple MacBook Pro 14 Inch Space Grey
+                      price: 199999
+                      quantity: 2
+                      image: https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/1.webp
+                  shippingAddress:
+                    fullName: Demo Customer
+                    line1: 221B Baker Street
+                    line2: ''
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  subtotal: 399998
+                  shipping: 0
+                  total: 399998
+                  status: cancelled
+                  paymentIntentId: pi_3SgXk2LkdIwHu7ix0TzQm9Ab
+                  paidAt: '2026-12-21T12:08:04.904Z'
+                  cancelledAt: '2026-12-21T12:08:36.875Z'
+                  createdAt: '2026-12-21T12:06:47.486Z'
+                  updatedAt: '2026-12-21T12:08:36.877Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The order is `shipped`, `delivered` or already `cancelled`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: An order that is shipped can no longer be cancelled
+
+  /orders/{id}/payment-intent:
+    post:
+      tags: [Payments]
+      operationId: createPaymentIntent
+      summary: Get the Stripe client secret to pay for an order
+      description: |
+        For a `pending` order of the signed-in user. Takes no body. Creates a Stripe PaymentIntent for the order `total`
+        (integer cents, currency USD) and returns its `clientSecret`.
+
+        The browser confirms the payment directly with Stripe (Stripe.js), so card data never reaches this API.
+        The order becomes `paid` only when Stripe calls `POST /payments/webhook`, which can be a moment after the browser
+        has finished paying. Read the order again with `GET /orders/{id}` to see the new status.
+
+        Calling the endpoint again for the same order returns the secret of the same PaymentIntent, so a customer can retry
+        a failed payment without being charged twice.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Order id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      responses:
+        '200':
+          description: The client secret to pass to Stripe.js.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaymentIntentSecret'
+              example:
+                success: true
+                data:
+                  clientSecret: pi_3SgXk2LkdIwHu7ix0TzQm9Ab_secret_Xq2mN8vPc4RtYw6ZbJ1hD3kLs
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The order cannot be paid for now. `message` is one of:
+            - `This order is <status> and cannot be paid for`: the order is not `pending`.
+            - `Your payment was received and is being confirmed. Please wait a moment.`: Stripe already has the money, but its webhook has not been processed yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: This order is cancelled and cannot be paid for
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+
+  /payments/webhook:
+    post:
+      tags: [Payments]
+      operationId: handleStripeWebhook
+      summary: Receive Stripe events
+      description: |
+        Called by Stripe, not by clients of this API.
+
+        **Signature.** The raw request body is verified against the `Stripe-Signature` header with the webhook signing secret.
+        A missing or wrong signature answers `400` and nothing is changed.
+
+        **What it does.** Only `payment_intent.succeeded` is acted on: the order named in the PaymentIntent's `metadata.orderId`
+        moves from `pending` to `paid`, and `paidAt` and `paymentIntentId` are set. Every other event type, and an event without
+        a valid order id, is acknowledged with `200` and ignored.
+
+        **Idempotency.** Stripe may deliver an event more than once. The event id is inserted into a collection with a unique
+        index in the same transaction as the order update, and the update only matches an order that is still `pending`.
+        A repeated event therefore changes nothing and still gets `200`.
+
+        If the payment arrives for an order that has been cancelled in the meantime (for example it expired), the payment is refunded.
+
+        The success response is `{ "received": true }`, without the usual envelope. Any non-2xx answer makes Stripe retry later.
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          description: Signature that Stripe computes over the raw body.
+          schema:
+            type: string
+          example: t=1766322484,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        description: A Stripe Event object, exactly as Stripe sent it (the signature covers the raw bytes).
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StripeEvent'
+            example:
+              id: evt_3SgXk2LkdIwHu7ix0vKp4MnC
+              type: payment_intent.succeeded
+              data:
+                object:
+                  id: pi_3SgXk2LkdIwHu7ix0TzQm9Ab
+                  metadata:
+                    orderId: '6b2924f051e5c50784716a41'
+      responses:
+        '200':
+          description: The event was handled, ignored, or had been handled before.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [received]
+                properties:
+                  received:
+                    type: boolean
+                    enum: [true]
+              example:
+                received: true
+        '400':
+          description: The signature is missing or not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Invalid Stripe webhook signature
+
+  /uploads/images:
+    post:
+      tags: [Uploads]
+      operationId: uploadProductImages
+      summary: Upload product images (admin)
+      description: |
+        **Admin only.** Uploads 1 to 4 images to Cloudinary and returns their HTTPS URLs, in the order the files were sent.
+        Put the URLs into the `images` field of `POST /products` or `PATCH /products/{id}`.
+
+        - Content type: `multipart/form-data`
+        - Field name: `images` (repeat the field for each file)
+        - At most 4 files, each at most 2 MB
+        - Allowed types: `image/jpeg`, `image/png`, `image/webp`
+
+        Stored images are limited to 1200 × 1200 pixels.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImageUploadRequest'
+            encoding:
+              images:
+                contentType: image/jpeg, image/png, image/webp
+      responses:
+        '201':
+          description: The URLs of the stored images.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UploadedImages'
+              example:
+                success: true
+                message: Images uploaded
+                data:
+                  urls:
+                    - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
+        '400':
+          description: |
+            The upload was rejected. `message` is one of:
+            - `Attach at least one image`: no file in the `images` field (or the request is not multipart).
+            - `Only JPEG, PNG and WebP images are allowed`
+            - `Each image must be 2 MB or smaller`
+            - `You can upload at most 4 images`
+            - `Send up to 4 files in the "images" field`: a file was sent under another field name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Only JPEG, PNG and WebP images are allowed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      operationId: getDashboardStats
+      summary: Get the dashboard figures
+      description: |
+        **Admin only.** All days are UTC days. "Paid for" means an order with status `paid`, `shipped` or `delivered`.
+
+        - `totalRevenue`: sum of `total` of all orders that were paid for.
+        - `ordersToday`: number of orders created today, in any status.
+        - `topProducts`: the 5 products with the most units sold in orders that were paid for.
+        - `lowStockProducts`: every product that is not deleted and has fewer than 5 units in stock, lowest stock first.
+        - `revenueByDay`: 14 entries, one per day, oldest first, ending today. Orders are counted on the day they were paid; days without sales have zeros.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The dashboard figures.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/DashboardStats'
+              example:
+                success: true
+                data:
+                  totalRevenue: 568467
+                  ordersToday: 2
+                  topProducts:
+                    - productId: '6b290d3351e5c50784716830'
+                      name: Plant Pot
+                      image: https://cdn.dummyjson.com/product-images/home-decoration/plant-pot/1.webp
+                      unitsSold: 5
+                      revenue: 7495
+                    - productId: '6b290d3351e5c5078471681d'
+                      name: Apple Airpods
+                      image: https://cdn.dummyjson.com/product-images/mobile-accessories/apple-airpods/1.webp
+                      unitsSold: 4
+                      revenue: 51996
+                  lowStockProducts:
+                    - _id: '6b290d3351e5c50784716831'
+                      name: Table Lamp
+                      slug: table-lamp
+                      sku: HOM-BRD-TAB-047
+                      stock: 0
+                      images:
+                        - https://cdn.dummyjson.com/product-images/home-decoration/table-lamp/1.webp
+                    - _id: '6b290d3351e5c5078471682e'
+                      name: Decoration Swing
+                      slug: decoration-swing
+                      sku: HOM-BRD-DEC-043
+                      stock: 3
+                      images:
+                        - https://cdn.dummyjson.com/product-images/home-decoration/decoration-swing/1.webp
+                  revenueByDay:
+                    - date: '2026-12-19'
+                      revenue: 34999
+                      orders: 1
+                    - date: '2026-12-20'
+                      revenue: 33494
+                      orders: 2
+                    - date: '2026-12-21'
+                      revenue: 9997
+                      orders: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      operationId: listUsers
+      summary: List all users
+      description: '**Admin only.** Newest first. Password and token hashes are never returned.'
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: search
+          in: query
+          description: Case-insensitive match on any part of the name or the email.
+          schema:
+            type: string
+            maxLength: 60
+          example: maya
+      responses:
+        '200':
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c50784716809'
+                    name: Maya Patel
+                    email: maya@ministore.dev
+                    role: customer
+                    address:
+                      line1: 221B Baker Street
+                      city: San Francisco
+                      state: CA
+                      postalCode: '94107'
+                      country: United States
+                    isActive: true
+                    createdAt: '2026-12-21T11:27:47.488Z'
+                    updatedAt: '2026-12-21T12:11:43.687Z'
+                    __v: 0
+                pagination:
+                  page: 1
+                  limit: 12
+                  total: 1
+                  totalPages: 1
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/users/{id}/status:
+    patch:
+      tags: [Admin]
+      operationId: setUserStatus
+      summary: Activate or deactivate a user account
+      description: |
+        **Admin only.** Deactivating an account also clears its refresh token. Because every authenticated request loads
+        the user from the database, the user is locked out at once: protected endpoints answer `401` and login answers `403`.
+        An admin cannot change the status of their own account.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: User id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetUserStatusRequest'
+            example:
+              isActive: false
+      responses:
+        '200':
+          description: The updated user. `message` is `Account activated` or `Account deactivated`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+              example:
+                success: true
+                message: Account deactivated
+                data:
+                  _id: '6b290d3351e5c50784716809'
+                  name: Maya Patel
+                  email: maya@ministore.dev
+                  role: customer
+                  address:
+                    line1: 221B Baker Street
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  isActive: false
+                  createdAt: '2026-12-21T11:27:47.488Z'
+                  updatedAt: '2026-12-21T13:20:11.530Z'
+        '400':
+          description: The id or the body failed validation, or the id is the admin's own (`You cannot change the status of your own account`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: You cannot change the status of your own account
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/orders:
+    get:
+      tags: [Admin]
+      operationId: listAllOrders
+      summary: List the orders of all users
+      description: |
+        **Admin only.** Newest first. `user` in each order is `{ _id, name, email }`; each line's `product` is an id.
+        `from` and `to` filter on the day the order was created (UTC) and are both inclusive.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          description: Only orders in this status.
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - name: from
+          in: query
+          description: First day to include, `YYYY-MM-DD`. Must be on or before `to`.
+          schema:
+            type: string
+            format: date
+          example: '2026-12-01'
+        - name: to
+          in: query
+          description: Last day to include, `YYYY-MM-DD`.
+          schema:
+            type: string
+            format: date
+          example: '2026-12-21'
+      responses:
+        '200':
+          description: One page of orders.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data, pagination]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/OrderWithCustomer'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+              example:
+                success: true
+                data:
+                  - _id: '6b290d3351e5c50784716869'
+                    user:
+                      _id: '6b290d3351e5c50784716807'
+                      name: Demo Customer
+                      email: customer@ministore.dev
+                    items:
+                      - product: '6b290d3351e5c50784716829'
+                        name: Dress Pea
+                        price: 4999
+                        quantity: 1
+                        image: https://cdn.dummyjson.com/product-images/womens-dresses/dress-pea/1.webp
+                      - product: '6b290d3351e5c5078471682a'
+                        name: Classic Sun Glasses
+                        price: 2499
+                        quantity: 2
+                        image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                    shippingAddress:
+                      fullName: Demo Customer
+                      line1: 221B Baker Street
+                      city: San Francisco
+                      state: CA
+                      postalCode: '94107'
+                      country: United States
+                    subtotal: 9997
+                    shipping: 0
+                    total: 9997
+                    status: shipped
+                    paidAt: '2026-12-21T11:27:47.621Z'
+                    createdAt: '2026-12-21T11:27:47.621Z'
+                    updatedAt: '2026-12-21T12:11:15.874Z'
+                    __v: 0
+                pagination:
+                  page: 1
+                  limit: 12
+                  total: 16
+                  totalPages: 2
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/orders/{id}/status:
+    patch:
+      tags: [Admin]
+      operationId: advanceOrderStatus
+      summary: Mark an order as shipped or delivered
+      description: |
+        **Admin only.** Fulfilment moves strictly forward, one step at a time:
+        only a `paid` order can become `shipped`, and only a `shipped` order can become `delivered`.
+        Other statuses cannot be set here: `paid` is set by the Stripe webhook, `cancelled` by the customer or by the expiry of an unpaid order.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Order id.
+          schema:
+            $ref: '#/components/schemas/ObjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdvanceOrderStatusRequest'
+            example:
+              status: shipped
+      responses:
+        '200':
+          description: The updated order, with `user` as `{ _id, name, email }`. `message` is `Order marked as shipped` or `Order marked as delivered`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/OrderWithCustomer'
+              example:
+                success: true
+                message: Order marked as shipped
+                data:
+                  _id: '6b290d3351e5c50784716869'
+                  user:
+                    _id: '6b290d3351e5c50784716807'
+                    name: Demo Customer
+                    email: customer@ministore.dev
+                  items:
+                    - product: '6b290d3351e5c50784716829'
+                      name: Dress Pea
+                      price: 4999
+                      quantity: 1
+                      image: https://cdn.dummyjson.com/product-images/womens-dresses/dress-pea/1.webp
+                    - product: '6b290d3351e5c5078471682a'
+                      name: Classic Sun Glasses
+                      price: 2499
+                      quantity: 2
+                      image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                  shippingAddress:
+                    fullName: Demo Customer
+                    line1: 221B Baker Street
+                    city: San Francisco
+                    state: CA
+                    postalCode: '94107'
+                    country: United States
+                  subtotal: 9997
+                  shipping: 0
+                  total: 9997
+                  status: shipped
+                  paidAt: '2026-12-21T11:27:47.621Z'
+                  createdAt: '2026-12-21T11:27:47.621Z'
+                  updatedAt: '2026-12-21T12:11:15.874Z'
+                  __v: 0
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The order is not in the status that this step requires.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: Only a shipped order can be marked as delivered. This order is paid.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        The access token returned by `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` and `POST /auth/change-password`.
+        It is valid for 15 minutes. Send it as `Authorization: Bearer <accessToken>`.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+      description: |
+        The refresh token (JWT, valid for 7 days), set by the server as an `HttpOnly`, `SameSite=Strict` cookie with the path `/api/auth`.
+        It is only used by `POST /auth/refresh` and `POST /auth/logout`. Each token works once.
+
+  headers:
+    RefreshCookie:
+      description: |
+        Sets the `refreshToken` cookie: `HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, `Max-Age` 7 days, and `Secure` in production.
+      schema:
+        type: string
+      example: refreshToken=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI2YjI5MGQzMyJ9.signature; Max-Age=604800; Path=/api/auth; Expires=Mon, 28 Dec 2026 12:30:45 GMT; HttpOnly; SameSite=Strict
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: Page number, starting at 1.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 12
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      description: Product id.
+      schema:
+        $ref: '#/components/schemas/ObjectId'
+
+  examples:
+    Cart:
+      summary: A cart with one line, below the free-shipping threshold
+      value:
+        success: true
+        data:
+          items:
+            - product:
+                _id: '6b290d3351e5c5078471682a'
+                name: Classic Sun Glasses
+                slug: classic-sun-glasses
+                price: 2499
+                image: https://cdn.dummyjson.com/product-images/sunglasses/classic-sun-glasses/1.webp
+                stock: 15
+              quantity: 1
+              lineTotal: 2499
+          itemCount: 1
+          subtotal: 2499
+          shipping: 499
+          total: 2998
+
+  responses:
+    ValidationError:
+      description: |
+        The path parameters, the query or the body failed validation. `errors` names every failing field.
+        Params are checked first, then the query, then the body; the check stops at the first part that fails.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Validation failed
+            errors:
+              - field: limit
+                message: Number must be less than or equal to 100
+    Unauthorized:
+      description: |
+        No valid access token. `message` is one of:
+        - `Authentication required`: the `Authorization: Bearer` header is missing or malformed.
+        - `Invalid or expired token`: the token has a bad signature or has expired. Get a new one with `POST /auth/refresh`.
+        - `This account is not available`: the account was deactivated or no longer exists.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Authentication required
+    Forbidden:
+      description: The signed-in user is not an admin.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: You do not have permission to do this
+    NotFound:
+      description: |
+        The addressed resource does not exist, was deleted, or (for orders and reviews) belongs to another user.
+        `message` names the resource: `Product not found`, `Order not found`, `Review not found` or `User not found`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Product not found
+    InsufficientStock:
+      description: |
+        The requested quantity is larger than the product's stock. `message` is
+        `"<name>" is out of stock` when the stock is 0, otherwise `Only <n> of "<name>" left in stock`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Only 3 of "Decoration Swing" left in stock
+    TooManyRequests:
+      description: |
+        Rate limit of the `/auth` endpoints. All of them share one counter per IP address: requests that fail (status 400 or higher)
+        are counted, successful ones are not. After 20 failed requests within 15 minutes, every `/auth` request from that
+        address is answered with `429` until the window is over.
+      headers:
+        Retry-After:
+          description: Seconds until the window is over.
+          schema:
+            type: integer
+          example: 540
+        RateLimit:
+          description: Current state of the limit.
+          schema:
+            type: string
+          example: limit=20, remaining=0, reset=540
+        RateLimit-Policy:
+          description: The limit and its window in seconds.
+          schema:
+            type: string
+          example: 20;w=900
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Too many attempts. Please try again in a few minutes.
+    UpstreamError:
+      description: |
+        An external service failed: Stripe for payments (`The payment provider could not be reached. Please try again.`)
+        or Cloudinary for uploads (`Image upload failed. Please try again.`). The request can be repeated.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: The payment provider could not be reached. Please try again.
+
+  schemas:
+    # ---------- Building blocks ----------
+    ObjectId:
+      type: string
+      pattern: '^[a-fA-F0-9]{24}$'
+      description: A MongoDB ObjectId, 24 hexadecimal characters.
+      example: '6b290d3351e5c50784716813'
+    Slug:
+      type: string
+      pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+      description: Lower-case letters, digits and single hyphens. Input is trimmed and lower-cased before it is checked.
+      example: classic-sun-glasses
+    Pagination:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          description: The page that was returned.
+          example: 1
+        limit:
+          type: integer
+          description: The page size that was used.
+          example: 12
+        total:
+          type: integer
+          description: Number of items that match, over all pages.
+          example: 36
+        totalPages:
+          type: integer
+          description: '`total / limit`, rounded up. 0 when nothing matches.'
+          example: 3
+
+    # ---------- Envelope ----------
+    SuccessEnvelope:
+      type: object
+      description: Common part of every success response. `data` and `pagination` are added per endpoint.
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+          description: Short text that can be shown to the user. Present only on some endpoints.
+    MessageResponse:
+      type: object
+      description: A success response without `data`.
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: |
+            Dot-separated path of the value that failed, for example `email`, `shippingAddress.city` or `items.0.quantity`.
+            An empty string when the rule concerns the whole body (for example "provide at least one field").
+          example: email
+        message:
+          type: string
+          example: Enter a valid email address
+    ErrorResponse:
+      type: object
+      description: The body of every error response.
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+          description: A message that is safe to show to the user.
+        errors:
+          type: array
+          description: Per-field details. Present only for validation errors.
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    # ---------- Users and sessions ----------
+    Address:
+      type: object
+      description: A postal address. Used for the profile address, in requests and in responses.
+      required: [line1, city, state, postalCode, country]
+      properties:
+        line1:
+          type: string
+          minLength: 1
+          maxLength: 120
+        line2:
+          type: string
+          maxLength: 120
+        city:
+          type: string
+          minLength: 1
+          maxLength: 80
+        state:
+          type: string
+          minLength: 1
+          maxLength: 80
+        postalCode:
+          type: string
+          minLength: 3
+          maxLength: 12
+        country:
+          type: string
+          minLength: 2
+          maxLength: 56
+    ShippingAddress:
+      description: An address plus the name of the recipient. Stored on the order as a copy.
+      allOf:
+        - $ref: '#/components/schemas/Address'
+        - type: object
+          required: [fullName]
+          properties:
+            fullName:
+              type: string
+              minLength: 2
+              maxLength: 80
+    User:
+      type: object
+      description: A user account. The password hash and the refresh-token hash are never returned.
+      required: [_id, name, email, role, isActive, createdAt, updatedAt]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [customer, admin]
+        address:
+          $ref: '#/components/schemas/Address'
+        isActive:
+          type: boolean
+          description: '`false` after an admin deactivated the account.'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        __v:
+          type: integer
+          description: Internal version counter. Only present in `GET /admin/users`. Ignore it.
+    CustomerSummary:
+      type: object
+      description: The customer of an order, reduced to what an order page needs.
+      required: [_id, name, email]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    Session:
+      type: object
+      description: What a client gets after authenticating. The refresh token is not in the body; it is in the cookie.
+      required: [user, accessToken]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        accessToken:
+          type: string
+          description: JWT, valid for 15 minutes. Its payload holds the user id (`sub`) and the `role`.
+    SessionResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Session'
+    UserResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/User'
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 60
+        email:
+          type: string
+          format: email
+          description: Trimmed and lower-cased by the server.
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 1
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          minLength: 1
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    UpdateProfileRequest:
+      type: object
+      description: At least one of the two fields.
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 60
+        address:
+          $ref: '#/components/schemas/Address'
+    SetUserStatusRequest:
+      type: object
+      required: [isActive]
+      properties:
+        isActive:
+          type: boolean
+
+    # ---------- Catalogue ----------
+    Category:
+      type: object
+      required: [_id, name, slug, createdAt, updatedAt]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+          example: Electronics
+        slug:
+          type: string
+          description: Unique. Used as the `category` filter of `GET /products`.
+          example: electronics
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        __v:
+          type: integer
+          description: Internal version counter. Ignore it.
+    CategorySummary:
+      type: object
+      required: [_id, name, slug]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+          example: Electronics
+        slug:
+          type: string
+          example: electronics
+    ProductFields:
+      type: object
+      description: The product fields that every product response has. `category` is added by `Product` and `ProductWithCategoryId`.
+      required: [_id, name, slug, description, price, images, stock, sku, avgRating, reviewCount, isDeleted, createdAt, updatedAt]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+        slug:
+          type: string
+          description: Unique, URL-friendly name. Public product pages are addressed by it.
+        description:
+          type: string
+        price:
+          type: integer
+          description: Unit price in cents.
+          example: 2499
+        images:
+          type: array
+          description: Image URLs, at most 4. The first one is the main image.
+          maxItems: 4
+          items:
+            type: string
+            format: uri
+        stock:
+          type: integer
+          minimum: 0
+          description: Units available to order. Reduced when an order is placed, restored when it is cancelled.
+        sku:
+          type: string
+          description: Unique stock-keeping unit, upper case.
+        avgRating:
+          type: number
+          minimum: 0
+          maximum: 5
+          description: Average review rating, rounded to one decimal. 0 while there are no reviews.
+        reviewCount:
+          type: integer
+          minimum: 0
+        isDeleted:
+          type: boolean
+          description: Soft-delete flag. Always `false` in responses, because deleted products are not returned.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        __v:
+          type: integer
+          description: Internal version counter. Ignore it.
+    Product:
+      description: A product with its category as an object. Returned by the list, get, update and stock endpoints.
+      allOf:
+        - $ref: '#/components/schemas/ProductFields'
+        - type: object
+          required: [category]
+          properties:
+            category:
+              $ref: '#/components/schemas/CategorySummary'
+    ProductWithCategoryId:
+      description: A product with its category as an id. Returned by `POST /products` and by the related-products endpoint.
+      allOf:
+        - $ref: '#/components/schemas/ProductFields'
+        - type: object
+          required: [category]
+          properties:
+            category:
+              $ref: '#/components/schemas/ObjectId'
+    ProductResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Product'
+    ProductCreateRequest:
+      type: object
+      required: [name, description, price, category, stock, sku]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        slug:
+          allOf:
+            - $ref: '#/components/schemas/Slug'
+          description: Optional. Generated from `name` when left out.
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        price:
+          type: integer
+          minimum: 1
+          description: Unit price in whole cents.
+        category:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          description: Id of an existing category.
+        images:
+          type: array
+          maxItems: 4
+          description: Image URLs.
+          items:
+            type: string
+            format: uri
+        stock:
+          type: integer
+          minimum: 0
+        sku:
+          type: string
+          minLength: 3
+          maxLength: 40
+          description: Unique. Upper-cased by the server.
+    ProductUpdateRequest:
+      type: object
+      description: Any subset of the fields of a product, at least one.
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        slug:
+          $ref: '#/components/schemas/Slug'
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        price:
+          type: integer
+          minimum: 1
+          description: Unit price in whole cents.
+        category:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          description: Id of an existing category.
+        images:
+          type: array
+          maxItems: 4
+          description: Image URLs. Replaces the whole list.
+          items:
+            type: string
+            format: uri
+        stock:
+          type: integer
+          minimum: 0
+        sku:
+          type: string
+          minLength: 3
+          maxLength: 40
+    UpdateStockRequest:
+      type: object
+      required: [stock]
+      properties:
+        stock:
+          type: integer
+          minimum: 0
+          description: The new absolute stock.
+    ImageUploadRequest:
+      type: object
+      required: [images]
+      properties:
+        images:
+          type: array
+          description: 1 to 4 image files (JPEG, PNG or WebP), each at most 2 MB.
+          minItems: 1
+          maxItems: 4
+          items:
+            type: string
+            format: binary
+    UploadedImages:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          description: HTTPS URLs of the stored images, in upload order.
+          items:
+            type: string
+            format: uri
+
+    # ---------- Reviews ----------
+    ReviewFields:
+      type: object
+      description: The review fields that every review response has. `user` is added by `Review` and `ReviewWithAuthor`.
+      required: [_id, product, rating, comment, createdAt, updatedAt]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        product:
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
+          description: Id of the reviewed product.
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        __v:
+          type: integer
+          description: Internal version counter. Ignore it.
+    Review:
+      description: A review with its author as an id. Returned when a review is created or edited, and by the `mine` endpoint.
+      allOf:
+        - $ref: '#/components/schemas/ReviewFields'
+        - type: object
+          required: [user]
+          properties:
+            user:
+              allOf:
+                - $ref: '#/components/schemas/ObjectId'
+              description: Id of the author.
+    ReviewWithAuthor:
+      description: A review with the author's name. Returned by the review list of a product.
+      allOf:
+        - $ref: '#/components/schemas/ReviewFields'
+        - type: object
+          required: [user]
+          properties:
+            user:
+              type: object
+              required: [_id, name]
+              properties:
+                _id:
+                  $ref: '#/components/schemas/ObjectId'
+                name:
+                  type: string
+    ReviewResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Review'
+    RatingSummary:
+      type: object
+      required: [avgRating, reviewCount, distribution]
+      properties:
+        avgRating:
+          type: number
+          minimum: 0
+          maximum: 5
+          description: Rounded to one decimal. 0 while there are no reviews.
+        reviewCount:
+          type: integer
+          minimum: 0
+        distribution:
+          type: object
+          description: Number of reviews per star value. All five keys are always present.
+          required: ['1', '2', '3', '4', '5']
+          properties:
+            '1':
+              type: integer
+            '2':
+              type: integer
+            '3':
+              type: integer
+            '4':
+              type: integer
+            '5':
+              type: integer
+    MyReviewStatus:
+      type: object
+      required: [review, canReview]
+      properties:
+        review:
+          description: The signed-in user's review of the product, or `null` when there is none.
+          oneOf:
+            - $ref: '#/components/schemas/Review'
+            - type: object
+              nullable: true
+              enum: [null]
+              description: '`null`: the user has not reviewed the product.'
+        canReview:
+          type: boolean
+          description: '`true` when the user has a delivered order with this product and has not reviewed it yet.'
+    ReviewCreateRequest:
+      type: object
+      required: [rating, comment]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          minLength: 3
+          maxLength: 1000
+    ReviewUpdateRequest:
+      type: object
+      description: '`rating`, `comment` or both.'
+      minProperties: 1
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          minLength: 3
+          maxLength: 1000
+
+    # ---------- Cart ----------
+    CartProduct:
+      type: object
+      description: The current data of the product on a cart line.
+      required: [_id, name, slug, price, image, stock]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+        slug:
+          type: string
+        price:
+          type: integer
+          description: Current unit price in cents.
+        image:
+          type: string
+          format: uri
+          nullable: true
+          description: The product's first image, or `null` when it has none.
+        stock:
+          type: integer
+          description: Current stock, so the client can warn when it is below the quantity.
+    CartLine:
+      type: object
+      required: [product, quantity, lineTotal]
+      properties:
+        product:
+          $ref: '#/components/schemas/CartProduct'
+        quantity:
+          type: integer
+          minimum: 1
+        lineTotal:
+          type: integer
+          description: '`product.price × quantity`, in cents.'
+    CartView:
+      type: object
+      description: A priced cart. The same shape is returned by every cart endpoint.
+      required: [items, itemCount, subtotal, shipping, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartLine'
+        itemCount:
+          type: integer
+          description: Sum of the quantities of all lines.
+        subtotal:
+          type: integer
+          description: Sum of all line totals, in cents.
+        shipping:
+          type: integer
+          description: 499, or 0 when the subtotal is 5000 or more or the cart is empty.
+        total:
+          type: integer
+          description: '`subtotal + shipping`, in cents.'
+    CartResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/CartView'
+    CartItemRequest:
+      type: object
+      description: There is no price field on purpose. Prices always come from the database.
+      required: [productId, quantity]
+      properties:
+        productId:
+          $ref: '#/components/schemas/ObjectId'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+    SetQuantityRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+    GuestCartRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/CartItemRequest'
+
+    # ---------- Orders ----------
+    OrderStatus:
+      type: string
+      enum: [pending, paid, shipped, delivered, cancelled]
+      description: |
+        `pending` (placed, not paid) → `paid` (Stripe webhook) → `shipped` → `delivered` (both set by an admin).
+        `cancelled` is reached from `pending` or `paid`, by the customer or by the expiry of an unpaid order after 30 minutes.
+    OrderItemFields:
+      type: object
+      description: The snapshot part of an order line, copied from the product when the order was placed.
+      required: [name, price, quantity]
+      properties:
+        name:
+          type: string
+          description: Product name at the time of the order.
+        price:
+          type: integer
+          description: Unit price in cents at the time of the order.
+        quantity:
+          type: integer
+          minimum: 1
+        image:
+          type: string
+          format: uri
+          description: First product image at the time of the order. Absent when the product had none.
+    OrderItem:
+      description: An order line with its product as an id.
+      allOf:
+        - $ref: '#/components/schemas/OrderItemFields'
+        - type: object
+          required: [product]
+          properties:
+            product:
+              $ref: '#/components/schemas/ObjectId'
+    OrderItemWithProductLink:
+      description: An order line with the id and the current slug of its product. Returned by `GET /orders/{id}`.
+      allOf:
+        - $ref: '#/components/schemas/OrderItemFields'
+        - type: object
+          required: [product]
+          properties:
+            product:
+              type: object
+              required: [_id, slug]
+              properties:
+                _id:
+                  $ref: '#/components/schemas/ObjectId'
+                slug:
+                  type: string
+    OrderFields:
+      type: object
+      description: The order fields that every order response has. `user` and `items` are added by `Order`, `OrderWithCustomer` and `OrderDetail`.
+      required: [_id, shippingAddress, subtotal, shipping, total, status, createdAt, updatedAt]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+        subtotal:
+          type: integer
+          description: Sum of `price × quantity` of all lines, in cents.
+        shipping:
+          type: integer
+          description: Shipping cost in cents (499, or 0 from a subtotal of 5000).
+        total:
+          type: integer
+          description: '`subtotal + shipping`. This is the amount charged through Stripe.'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        paymentIntentId:
+          type: string
+          description: Id of the Stripe PaymentIntent. Present once a payment was started.
+        paidAt:
+          type: string
+          format: date-time
+          description: Present once the order was paid.
+        cancelledAt:
+          type: string
+          format: date-time
+          description: Present once the order was cancelled.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        __v:
+          type: integer
+          description: Internal version counter. Ignore it.
+    Order:
+      description: An order with `user` and line products as ids. Returned when an order is placed or cancelled and by `GET /orders`.
+      allOf:
+        - $ref: '#/components/schemas/OrderFields'
+        - type: object
+          required: [user, items]
+          properties:
+            user:
+              allOf:
+                - $ref: '#/components/schemas/ObjectId'
+              description: Id of the customer.
+            items:
+              type: array
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/OrderItem'
+    OrderWithCustomer:
+      description: An order with the customer's name and email. Returned by the admin order endpoints.
+      allOf:
+        - $ref: '#/components/schemas/OrderFields'
+        - type: object
+          required: [user, items]
+          properties:
+            user:
+              $ref: '#/components/schemas/CustomerSummary'
+            items:
+              type: array
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/OrderItem'
+    OrderDetail:
+      description: An order with the customer's name and email and a product link on every line. Returned by `GET /orders/{id}`.
+      allOf:
+        - $ref: '#/components/schemas/OrderFields'
+        - type: object
+          required: [user, items]
+          properties:
+            user:
+              $ref: '#/components/schemas/CustomerSummary'
+            items:
+              type: array
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/OrderItemWithProductLink'
+    OrderResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Order'
+    PlaceOrderRequest:
+      type: object
+      required: [shippingAddress]
+      properties:
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+    AdvanceOrderStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [shipped, delivered]
+          description: The status to move the order to.
+
+    # ---------- Payments ----------
+    PaymentIntentSecret:
+      type: object
+      required: [clientSecret]
+      properties:
+        clientSecret:
+          type: string
+          description: The `client_secret` of the Stripe PaymentIntent, for Stripe.js.
+    StripeEvent:
+      type: object
+      description: |
+        A Stripe Event object. The API reads only the fields listed here and ignores the rest.
+      required: [id, type, data]
+      properties:
+        id:
+          type: string
+          description: Stripe event id. Used to recognise a repeated delivery.
+        type:
+          type: string
+          description: Only `payment_intent.succeeded` is acted on.
+        data:
+          type: object
+          properties:
+            object:
+              type: object
+              description: The PaymentIntent.
+              properties:
+                id:
+                  type: string
+                  description: PaymentIntent id, stored on the order as `paymentIntentId`.
+                metadata:
+                  type: object
+                  properties:
+                    orderId:
+                      type: string
+                      description: Id of the order this payment belongs to. Set by `POST /orders/{id}/payment-intent`.
+
+    # ---------- Admin dashboard ----------
+    TopProduct:
+      type: object
+      required: [productId, name, unitsSold, revenue]
+      properties:
+        productId:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+          description: Product name as stored on the order lines.
+        image:
+          type: string
+          format: uri
+          nullable: true
+          description: Product image as stored on the order lines.
+        unitsSold:
+          type: integer
+        revenue:
+          type: integer
+          description: Sum of `price × quantity` of the product's order lines, in cents. Shipping is not included.
+    LowStockProduct:
+      type: object
+      required: [_id, name, slug, sku, stock, images]
+      properties:
+        _id:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+        slug:
+          type: string
+        sku:
+          type: string
+        stock:
+          type: integer
+          minimum: 0
+          maximum: 4
+        images:
+          type: array
+          items:
+            type: string
+            format: uri
+    RevenueDay:
+      type: object
+      required: [date, revenue, orders]
+      properties:
+        date:
+          type: string
+          format: date
+          description: UTC day.
+        revenue:
+          type: integer
+          description: Sum of `total` of the orders paid on this day, in cents.
+        orders:
+          type: integer
+          description: Number of orders paid on this day.
+    DashboardStats:
+      type: object
+      required: [totalRevenue, ordersToday, topProducts, lowStockProducts, revenueByDay]
+      properties:
+        totalRevenue:
+          type: integer
+          description: Sum of `total` of all orders in status `paid`, `shipped` or `delivered`, in cents.
+        ordersToday:
+          type: integer
+          description: Orders created since 00:00 UTC today, in any status.
+        topProducts:
+          type: array
+          maxItems: 5
+          description: Most units sold first.
+          items:
+            $ref: '#/components/schemas/TopProduct'
+        lowStockProducts:
+          type: array
+          description: Products with fewer than 5 units in stock, lowest stock first.
+          items:
+            $ref: '#/components/schemas/LowStockProduct'
+        revenueByDay:
+          type: array
+          description: Always 14 entries, one per day, oldest first, ending today.
+          items:
+            $ref: '#/components/schemas/RevenueDay'
