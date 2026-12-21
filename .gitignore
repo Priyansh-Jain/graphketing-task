@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Secrets — only the .env.example files are committed
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+coverage/
+
+# Local MongoDB data created by `npm run db:dev`
+server/.mongo-data/
+
+# Logs and OS / editor noise
+*.log
+.DS_Store
+.vscode/
+.idea/
