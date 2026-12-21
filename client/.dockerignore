@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+*.log
+
+# Build-time settings are passed as --build-arg (see Dockerfile), not copied from a local file.
+.env
+.env.*
+!.env.example

@@ -1,0 +1,60 @@
+# The whole store on one machine: MongoDB, the API and the React app.
+#
+#   docker compose --env-file client/.env up --build
+#
+#   http://localhost:8080        the store (nginx serves the app and forwards /api)
+#   http://localhost:8080/api/docs   the API reference
+#   http://localhost:4000/api    the API directly (target for `stripe listen`)
+#
+# Secrets come from server/.env and the Stripe publishable key from client/.env:
+# create both from their .env.example files first. See the README, "Run with Docker".
+
+services:
+  mongo:
+    image: mongo:7
+    # Orders use transactions, and MongoDB only allows those on a replica set,
+    # so this single node runs as a replica set of one.
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Starts the replica set on the first run. Healthy once this node accepts writes.
+      test: >
+        mongosh --quiet --eval "
+        try { rs.status() } catch (error) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) }
+        if (!db.hello().isWritablePrimary) quit(1)"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    env_file: server/.env
+    # These override whatever server/.env says, because inside Docker they are fixed.
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      MONGODB_URI: mongodb://mongo:27017/mini-store?replicaSet=rs0
+      CLIENT_ORIGINS: http://localhost:8080
+      CLIENT_DIST_DIR: ''
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - '4000:4000'
+
+  client:
+    build:
+      context: client
+      args:
+        VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
+    depends_on:
+      - api
+    ports:
+      - '8080:80'
+
+volumes:
+  mongo-data:
