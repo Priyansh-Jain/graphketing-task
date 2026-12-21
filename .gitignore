@@ -10,9 +10,6 @@ node_modules/
 dist/
 coverage/
 
-# Local MongoDB data created by `npm run db:dev`
-server/.mongo-data/
-
 # Logs and OS / editor noise
 *.log
 .DS_Store
