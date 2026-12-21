@@ -1,0 +1,53 @@
+import mongoose from 'mongoose';
+import { connectDatabase, disconnectDatabase } from '../config/db.js';
+import { logger } from '../config/logger.js';
+import { seedCatalog } from './catalog.seed.js';
+import { seedUsers } from './users.seed.js';
+
+/**
+ * Resets the database and fills it with demo data: `npm run seed`.
+ * WARNING: this deletes everything in the database named by MONGODB_URI.
+ */
+async function seed() {
+  const credentials = readSeedCredentials();
+
+  await connectDatabase();
+  await mongoose.connection.dropDatabase();
+  // Recreate the indexes that were dropped with the database before inserting anything.
+  await Promise.all(Object.values(mongoose.models).map((Model) => Model.syncIndexes()));
+
+  const { customers } = await seedUsers(credentials);
+  const { categories, products } = await seedCatalog();
+
+  logger.info(
+    { users: customers.length + 1, categories: categories.length, products: products.length },
+    'Database seeded',
+  );
+  logger.info(`Admin login:    ${credentials.adminEmail}`);
+  logger.info(`Customer login: ${customers[0].email}`);
+
+  await disconnectDatabase();
+}
+
+/** The seed credentials come from the environment, so no password lives in the repository. */
+function readSeedCredentials() {
+  const { SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD, SEED_CUSTOMER_PASSWORD } = process.env;
+
+  if (!SEED_ADMIN_EMAIL || !SEED_ADMIN_PASSWORD || !SEED_CUSTOMER_PASSWORD) {
+    throw new Error(
+      'Set SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD and SEED_CUSTOMER_PASSWORD in .env before seeding',
+    );
+  }
+
+  return {
+    adminEmail: SEED_ADMIN_EMAIL,
+    adminPassword: SEED_ADMIN_PASSWORD,
+    customerPassword: SEED_CUSTOMER_PASSWORD,
+  };
+}
+
+seed().catch(async (error) => {
+  logger.fatal({ err: error }, 'Seeding failed');
+  await disconnectDatabase();
+  process.exit(1);
+});
