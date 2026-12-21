@@ -1319,7 +1319,8 @@ paths:
       summary: Get the signed-in user's cart
       description: |
         The stored cart holds only product ids and quantities. Prices, line totals, shipping and the total are calculated
-        from the current product data on every call. Products that were deleted from the store are left out.
+        from the current product data on every call. Products that were deleted from the store are left out,
+        and this call also removes them from the stored cart.
         A user without a cart gets an empty cart view.
       security:
         - bearerAuth: []
@@ -1609,7 +1610,7 @@ paths:
             A cart line could not be reserved, so no order was created and no stock was changed. `message` is one of:
             - `Sorry, "<name>" just sold out`: the stock is 0.
             - `Only <n> of "<name>" left in stock`: less stock than the quantity in the cart.
-            - `A product in your cart is no longer available`: the product was deleted. `GET /cart` no longer shows such a line, but it stays in the stored cart until it is removed with `DELETE /cart/items/{productId}`.
+            - `A product in your cart is no longer available`: the product was deleted after it was added. Reading the cart (`GET /cart`) removes such lines from the stored cart, so load the cart again and retry.
           content:
             application/json:
               schema:
