@@ -1,13 +1,21 @@
-import { CANCELLABLE_STATUSES, FULFILMENT_FLOW, ORDER_STATUS, ROLES } from '../config/constants.js';
+import {
+  CANCELLABLE_STATUSES,
+  FULFILMENT_FLOW,
+  ORDER_STATUS,
+  PENDING_ORDER_TTL_MINUTES,
+  ROLES,
+} from '../config/constants.js';
 import { Cart } from '../models/Cart.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { ApiError } from '../utils/ApiError.js';
 import { paginate } from '../utils/pagination.js';
 import { withTransaction } from '../utils/withTransaction.js';
+import { releasePayment } from './payment.service.js';
 import { calculateTotals } from './pricing.service.js';
 
-const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const MINUTE_IN_MS = 60 * 1000;
+const DAY_IN_MS = 24 * 60 * MINUTE_IN_MS;
 const CUSTOMER_SUMMARY = { path: 'user', select: 'name email' };
 
 /**
@@ -80,6 +88,30 @@ export async function cancelOrder(orderId, userId) {
   throw ApiError.conflict(`An order that is ${existingOrder.status} can no longer be cancelled`);
 }
 
+/**
+ * Run by a scheduled job: cancels orders that were never paid for and puts
+ * their items back in stock. Returns how many orders were expired.
+ */
+export async function expirePendingOrders() {
+  const cutoff = new Date(Date.now() - PENDING_ORDER_TTL_MINUTES * MINUTE_IN_MS);
+  const staleOrders = await Order.find({
+    status: ORDER_STATUS.PENDING,
+    createdAt: { $lt: cutoff },
+  })
+    .select('_id')
+    .lean();
+
+  let expiredCount = 0;
+  for (const { _id } of staleOrders) {
+    // "Still pending" is checked again inside the atomic update, so a payment
+    // that lands at this very moment wins and the order is left alone.
+    const order = await cancelAndRestock({ _id, status: ORDER_STATUS.PENDING });
+    if (order) expiredCount += 1;
+  }
+
+  return expiredCount;
+}
+
 /** Admin: move an order forward to "shipped" or "delivered". */
 export async function advanceOrderStatus(orderId, nextStatus) {
   const requiredStatus = FULFILMENT_FLOW[nextStatus];
@@ -137,18 +169,20 @@ async function insufficientStockError(productId, session) {
 }
 
 /**
- * Cancels the single order matching `filter` and puts its items back in stock,
- * in one transaction. Returns the cancelled order, or `null` if nothing matched.
+ * Cancels the single order matching `filter`, puts its items back in stock and
+ * releases its payment. Returns the cancelled order, or `null` if nothing matched.
  *
  * The filter carries the allowed statuses, so the status check and the update
  * are one atomic step and an order can never be cancelled (and restocked) twice.
  */
 async function cancelAndRestock(filter) {
-  return withTransaction(async (session) => {
+  const orderBeforeCancel = await withTransaction(async (session) => {
+    // Without `new: true` this returns the order as it was BEFORE the update,
+    // which is how we know below whether it had already been paid.
     const order = await Order.findOneAndUpdate(
       filter,
       { status: ORDER_STATUS.CANCELLED, cancelledAt: new Date() },
-      { new: true, session },
+      { session },
     );
     if (!order) return null;
 
@@ -161,4 +195,14 @@ async function cancelAndRestock(filter) {
 
     return order;
   });
+
+  if (!orderBeforeCancel) return null;
+
+  // Stripe is called only after the transaction has committed.
+  await releasePayment({
+    paymentIntentId: orderBeforeCancel.paymentIntentId,
+    wasPaid: orderBeforeCancel.status === ORDER_STATUS.PAID,
+  });
+
+  return Order.findById(orderBeforeCancel._id).lean();
 }

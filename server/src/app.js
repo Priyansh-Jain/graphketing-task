@@ -9,6 +9,7 @@ import { errorHandler } from './middlewares/errorHandler.js';
 import { notFound } from './middlewares/notFound.js';
 import { requestLogger } from './middlewares/requestLogger.js';
 import apiRoutes from './routes/index.js';
+import paymentRoutes from './routes/payment.routes.js';
 
 /**
  * The Express application: security middleware, body parsing, routes, error handling.
@@ -22,6 +23,9 @@ if (env.isProduction) app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors(corsOptions));
 app.use(requestLogger);
+
+// The Stripe webhook needs the raw request body, so it is mounted before the JSON parser.
+app.use('/api/payments', paymentRoutes);
 
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
