@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { ROLES } from '../config/constants.js';
+import * as dashboardController from '../controllers/dashboard.controller.js';
 import * as orderController from '../controllers/order.controller.js';
 import * as userController from '../controllers/user.controller.js';
 import { authenticate } from '../middlewares/authenticate.js';
@@ -12,6 +13,8 @@ import { listUsersSchema, setUserStatusSchema } from '../validators/user.validat
 const router = Router();
 
 router.use(authenticate, authorize(ROLES.ADMIN));
+
+router.get('/stats', dashboardController.getDashboardStats);
 
 router.get('/users', validate(listUsersSchema), userController.listUsers);
 router.patch('/users/:id/status', validate(setUserStatusSchema), userController.setUserStatus);
