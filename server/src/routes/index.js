@@ -3,6 +3,7 @@ import adminRoutes from './admin.routes.js';
 import authRoutes from './auth.routes.js';
 import cartRoutes from './cart.routes.js';
 import categoryRoutes from './category.routes.js';
+import docsRoutes from './docs.routes.js';
 import orderRoutes from './order.routes.js';
 import productRoutes from './product.routes.js';
 import { productReviewRouter, reviewRouter } from './review.routes.js';
@@ -19,6 +20,7 @@ router.get('/health', (_req, res) => {
   res.json({ success: true, message: 'API is healthy' });
 });
 
+router.use('/docs', docsRoutes);
 router.use('/auth', authRoutes);
 router.use('/users', userRoutes);
 router.use('/categories', categoryRoutes);
