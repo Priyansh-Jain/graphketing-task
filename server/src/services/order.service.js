@@ -17,6 +17,8 @@ import { calculateTotals } from './pricing.service.js';
 const MINUTE_IN_MS = 60 * 1000;
 const DAY_IN_MS = 24 * 60 * MINUTE_IN_MS;
 const CUSTOMER_SUMMARY = { path: 'user', select: 'name email' };
+/** Lets the order page link each line to its product page. Everything else on a line is a snapshot. */
+const PRODUCT_LINK = { path: 'items.product', select: 'slug' };
 
 /**
  * Turns the user's cart into a pending order.
@@ -64,7 +66,10 @@ export async function listAllOrders({ status, from, to, page, limit }) {
 
 /** Customers can read their own orders; admins can read any order. */
 export async function getOrder(orderId, requester) {
-  const order = await Order.findById(orderId).populate(CUSTOMER_SUMMARY).lean();
+  const order = await Order.findById(orderId)
+    .populate(CUSTOMER_SUMMARY)
+    .populate(PRODUCT_LINK)
+    .lean();
 
   const isOwner = order?.user._id.equals(requester._id);
   const isAdmin = requester.role === ROLES.ADMIN;
