@@ -20,7 +20,12 @@ export function MainLayout() {
 
       <Header />
 
-      <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      {/* At least one screen tall: the footer then starts below the fold, instead of being
+          visible under a loading page and jumping down when the content arrives. */}
+      <main
+        id="main-content"
+        className="mx-auto min-h-screen w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+      >
         {/* Shown while the code of a lazy-loaded page is being downloaded. */}
         <Suspense fallback={<PageLoader />}>
           <Outlet />
