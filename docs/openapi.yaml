@@ -2517,7 +2517,7 @@ components:
             message: Validation failed
             errors:
               - field: limit
-                message: Number must be less than or equal to 100
+                message: 'Too big: expected number to be <=100'
     Unauthorized:
       description: |
         No valid access token. `message` is one of:
