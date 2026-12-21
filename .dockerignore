@@ -1,0 +1,12 @@
+# Used when the API image is built from the repository root (see server/Dockerfile).
+.git
+.github
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+
+# Secrets never enter an image: they are passed in as environment variables.
+**/.env
+**/.env.*
+!**/.env.example
