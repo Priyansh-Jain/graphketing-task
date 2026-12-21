@@ -60,6 +60,17 @@ describe('Payment intent', () => {
     expect(stripeMock.retrieveIntent).toHaveBeenCalledWith('pi_test_123');
   });
 
+  it('is refused when Stripe already has the money but the webhook has not arrived yet', async () => {
+    const customer = await createUser();
+    const order = await orderProduct(customer, await createProduct());
+    await createIntent(customer, order);
+    stripeMock.retrieveIntent.mockResolvedValue({ id: 'pi_test_123', status: 'succeeded' });
+
+    const response = await createIntent(customer, order);
+
+    expect(response.status).toBe(409);
+  });
+
   it('is refused for an order that is no longer pending', async () => {
     const customer = await createUser();
     const order = await orderProduct(customer, await createProduct());
