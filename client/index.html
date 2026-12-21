@@ -8,8 +8,11 @@
       content="Mini Store: electronics, fashion and home essentials with fast checkout."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <!-- Product images are served from this host: open the connection early. -->
-    <link rel="preconnect" href="https://cdn.dummyjson.com" crossorigin />
+    <!-- Product images come from these hosts (seeded photos, admin uploads): open the
+         connections early. No `crossorigin` attribute, because plain <img> requests
+         would not reuse such a connection. -->
+    <link rel="preconnect" href="https://cdn.dummyjson.com" />
+    <link rel="preconnect" href="https://res.cloudinary.com" />
     <title>Mini Store</title>
   </head>
   <body>
