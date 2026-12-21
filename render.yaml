@@ -1,0 +1,45 @@
+# Render Blueprint: one web service that runs the API and serves the React app on one URL.
+# Render dashboard → New → Blueprint → pick this repository.
+# The step-by-step guide, including the values to enter, is in docs/deployment.md.
+services:
+  - type: web
+    name: mini-store
+    runtime: node
+    plan: free
+    # The client is built first (its build tools are devDependencies), then the API is installed.
+    buildCommand: >-
+      npm ci --include=dev --prefix client &&
+      npm run build --prefix client &&
+      npm ci --omit=dev --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: NODE_ENV
+        value: production
+      # Makes the API serve the built React app too (see server/src/middlewares/serveClient.js).
+      - key: CLIENT_DIST_DIR
+        value: ../client/dist
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+
+      # `sync: false` means Render asks for the value instead of reading it from this file.
+      - key: CLIENT_ORIGINS # the public URL of this service, e.g. https://mini-store.onrender.com
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: VITE_STRIPE_PUBLISHABLE_KEY # read while the client is being built
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
