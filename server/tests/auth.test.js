@@ -144,4 +144,16 @@ describe('Access control', () => {
 
     expect(response.status).toBe(401);
   });
+
+  it('does not let admins deactivate their own account, however the id is written', async () => {
+    const admin = await createAdmin();
+
+    const response = await request(app)
+      .patch(`/api/admin/users/${admin.user.id.toUpperCase()}/status`)
+      .set(admin.auth)
+      .send({ isActive: false });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toMatch(/your own account/);
+  });
 });

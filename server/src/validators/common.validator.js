@@ -2,7 +2,14 @@ import { z } from 'zod';
 
 /** Building blocks reused by the feature validators. */
 
-export const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+/**
+ * A MongoDB id. Upper-case input is accepted and converted to lower case, the spelling
+ * MongoDB itself uses, so two ids for the same document always compare as equal.
+ */
+export const objectId = z
+  .string()
+  .regex(/^[a-f\d]{24}$/i, 'Invalid id')
+  .toLowerCase();
 
 export const idParams = z.object({ id: objectId });
 
