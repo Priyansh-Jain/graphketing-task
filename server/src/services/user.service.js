@@ -5,7 +5,7 @@ import { paginate } from '../utils/pagination.js';
 import { revokeSession } from './auth.service.js';
 
 export async function updateProfile(userId, updates) {
-  return User.findByIdAndUpdate(userId, updates, { new: true, runValidators: true });
+  return User.findByIdAndUpdate(userId, updates, { returnDocument: 'after', runValidators: true });
 }
 
 /** Admin: every user, newest first, optionally filtered by name or email. */
@@ -25,7 +25,7 @@ export async function setUserActive(userId, isActive, actingAdminId) {
     throw ApiError.badRequest('You cannot change the status of your own account');
   }
 
-  const user = await User.findByIdAndUpdate(userId, { isActive }, { new: true });
+  const user = await User.findByIdAndUpdate(userId, { isActive }, { returnDocument: 'after' });
   if (!user) throw ApiError.notFound('User not found');
 
   if (!isActive) await revokeSession(userId);

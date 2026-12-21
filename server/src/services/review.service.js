@@ -73,7 +73,7 @@ export async function createReview(userId, productId, { rating, comment }) {
 export async function updateReview(reviewId, userId, updates) {
   return withTransaction(async (session) => {
     const review = await Review.findOneAndUpdate({ _id: reviewId, user: userId }, updates, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
       session,
     });

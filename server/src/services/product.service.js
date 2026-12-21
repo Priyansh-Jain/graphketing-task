@@ -71,7 +71,7 @@ export async function updateProduct(productId, updates) {
   if (updates.category) await assertCategoryExists(updates.category);
 
   const product = await Product.findOneAndUpdate({ _id: productId, isDeleted: false }, updates, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
   }).populate(CATEGORY_SUMMARY);
 
