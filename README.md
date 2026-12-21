@@ -190,7 +190,7 @@ docker compose run --rm api npm run seed
 ## Tests and CI
 
 ```bash
-cd server && npm test       # 52 tests: Jest + Supertest against an in-memory replica set
+cd server && npm test       # 55 tests: Jest + Supertest against an in-memory replica set
 cd client && npm test       # 43 tests: Vitest + React Testing Library
 npm run lint                # in either folder
 ```
@@ -203,7 +203,8 @@ What the tests cover:
   deactivated users, role checks.
 - **Payments:** webhook signature check, the same event delivered twice, payment for an order that
   was cancelled in the meantime, expiry of unpaid orders.
-- **Cart, reviews:** stock limits, server-side totals, guest-cart merge, who may review, rating maths.
+- **Cart, reviews:** stock limits, server-side totals, guest-cart merge, a deleted product leaving
+  the cart, who may review, rating maths.
 - **Client:** the cart page (empty, totals, stock limit, optimistic update and its rollback), the
   API client's refresh-once-and-retry logic, the URL filters and the dollars-to-cents conversion.
 
@@ -390,6 +391,7 @@ The cart has two homes (server for users, `localStorage` for guests) behind one 
   upload was only exercised up to the validation layer. The Docker setup and `render.yaml` are
   untested too.
 - **Search matches whole words.** It uses a MongoDB text index, so "lap" does not find "laptop".
+  Results follow the chosen sort order (newest, price or rating), not relevance.
 - **One session per user.** A single refresh token is stored, so logging in on a second device
   signs out the first.
 - **A soft-deleted product keeps its SKU and slug**; they cannot be reused for a new product.
