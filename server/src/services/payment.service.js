@@ -9,6 +9,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { withTransaction } from '../utils/withTransaction.js';
 
 const PAYMENT_SUCCEEDED_EVENT = 'payment_intent.succeeded';
+const PAYMENT_SUCCEEDED_STATUS = 'succeeded';
 const DUPLICATE_KEY_CODE = 11000;
 
 /**
@@ -32,6 +33,13 @@ export async function createPaymentIntent(orderId, userId) {
   // Retrying after a failed payment reuses the intent the order already has.
   if (order.paymentIntentId) {
     const paymentIntent = await stripe.paymentIntents.retrieve(order.paymentIntentId);
+
+    // Stripe has the money but its webhook has not reached us yet: do not let the customer pay twice.
+    if (paymentIntent.status === PAYMENT_SUCCEEDED_STATUS) {
+      throw ApiError.conflict(
+        'Your payment was received and is being confirmed. Please wait a moment.',
+      );
+    }
     return { clientSecret: paymentIntent.client_secret };
   }
 
