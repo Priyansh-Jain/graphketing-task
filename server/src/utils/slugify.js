@@ -7,6 +7,7 @@ export function slugify(text) {
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '') // strip accents
     .toLowerCase()
+    .replace(/['’]/g, '') // "women's" becomes "womens", not "women-s"
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
