@@ -56,6 +56,7 @@ export async function listRelatedProducts(slug) {
   })
     .sort(SORT_OPTIONS.rating)
     .limit(RELATED_PRODUCTS_LIMIT)
+    .populate(CATEGORY_SUMMARY)
     .lean();
 }
 
@@ -63,7 +64,8 @@ export async function createProduct(data) {
   await assertCategoryExists(data.category);
 
   const slug = data.slug ?? (await generateUniqueSlug(data.name));
-  return Product.create({ ...data, slug });
+  const product = await Product.create({ ...data, slug });
+  return product.populate(CATEGORY_SUMMARY);
 }
 
 /** Also used for restocking: `updateProduct(id, { stock })`. */

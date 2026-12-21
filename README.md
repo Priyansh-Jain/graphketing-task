@@ -190,7 +190,7 @@ docker compose run --rm api npm run seed
 ## Tests and CI
 
 ```bash
-cd server && npm test       # 55 tests: Jest + Supertest against an in-memory replica set
+cd server && npm test       # 57 tests: Jest + Supertest against an in-memory replica set
 cd client && npm test       # 43 tests: Vitest + React Testing Library
 npm run lint                # in either folder
 ```

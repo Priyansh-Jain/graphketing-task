@@ -616,8 +616,6 @@ paths:
         If `slug` is left out it is generated from `name`; when that slug is already taken, a random suffix is appended.
         A `slug` or `sku` that another product already uses (including a deleted product) gives `409`.
         `images` are URLs, normally the ones returned by `POST /uploads/images`.
-
-        In this response `category` is the category **id** (a string), not the `{ _id, name, slug }` object the read endpoints return.
       security:
         - bearerAuth: []
       requestBody:
@@ -647,7 +645,7 @@ paths:
                     required: [data]
                     properties:
                       data:
-                        $ref: '#/components/schemas/ProductWithCategoryId'
+                        $ref: '#/components/schemas/Product'
               example:
                 success: true
                 message: Product created
@@ -657,7 +655,10 @@ paths:
                   slug: walnut-desk-organiser
                   description: A solid walnut organiser with three compartments for pens, cables and a phone.
                   price: 3499
-                  category: '6b290d3351e5c5078471680f'
+                  category:
+                    _id: '6b290d3351e5c5078471680f'
+                    name: Home & Kitchen
+                    slug: home-kitchen
                   images:
                     - https://res.cloudinary.com/demo/image/upload/v1766320000/mini-store/products/walnut-organiser.jpg
                   stock: 40
@@ -873,7 +874,6 @@ paths:
       summary: List related products
       description: |
         Up to 4 other products from the same category, best rated first. Not paginated.
-        In this response `category` is the category **id** (a string).
       security: []
       parameters:
         - name: slug
@@ -898,7 +898,7 @@ paths:
                         type: array
                         maxItems: 4
                         items:
-                          $ref: '#/components/schemas/ProductWithCategoryId'
+                          $ref: '#/components/schemas/Product'
               example:
                 success: true
                 data:
@@ -907,7 +907,10 @@ paths:
                     slug: iphone-13-pro
                     description: The iPhone 13 Pro is a cutting-edge smartphone with a powerful camera system, high-performance chip, and stunning display. It offers advanced features for users who demand top-notch technology.
                     price: 109999
-                    category: '6b290d3351e5c5078471680d'
+                    category:
+                      _id: '6b290d3351e5c5078471680d'
+                      name: Electronics
+                      slug: electronics
                     images:
                       - https://cdn.dummyjson.com/product-images/smartphones/iphone-13-pro/1.webp
                     stock: 60
@@ -2891,7 +2894,7 @@ components:
           example: electronics
     ProductFields:
       type: object
-      description: The product fields that every product response has. `category` is added by `Product` and `ProductWithCategoryId`.
+      description: The product fields without the category, which `Product` adds.
       required: [_id, name, slug, description, price, images, stock, sku, avgRating, reviewCount, isDeleted, createdAt, updatedAt]
       properties:
         _id:
@@ -2942,7 +2945,7 @@ components:
           type: integer
           description: Internal version counter. Ignore it.
     Product:
-      description: A product with its category as an object. Returned by the list, get, update and stock endpoints.
+      description: A product, with its category as an object. Every endpoint returns products in this shape.
       allOf:
         - $ref: '#/components/schemas/ProductFields'
         - type: object
@@ -2950,15 +2953,6 @@ components:
           properties:
             category:
               $ref: '#/components/schemas/CategorySummary'
-    ProductWithCategoryId:
-      description: A product with its category as an id. Returned by `POST /products` and by the related-products endpoint.
-      allOf:
-        - $ref: '#/components/schemas/ProductFields'
-        - type: object
-          required: [category]
-          properties:
-            category:
-              $ref: '#/components/schemas/ObjectId'
     ProductResponse:
       allOf:
         - $ref: '#/components/schemas/SuccessEnvelope'
