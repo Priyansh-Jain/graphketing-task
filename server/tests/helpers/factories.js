@@ -43,7 +43,7 @@ export async function createProduct(overrides = {}) {
   const category = await Category.findOneAndUpdate(
     { slug: 'test-category' },
     { name: 'Test Category' },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 
   return Product.create({

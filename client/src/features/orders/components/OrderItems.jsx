@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ProductImage } from '@/features/products/components/ProductImage';
 import { formatMoney } from '@/lib/format';
 

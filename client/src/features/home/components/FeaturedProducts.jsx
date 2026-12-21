@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { ProductGrid, ProductGridSkeleton } from '@/features/products/components/ProductGrid';
 import { useProducts } from '@/features/products/hooks';

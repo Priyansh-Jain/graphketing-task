@@ -49,7 +49,7 @@ export async function refreshSession(refreshToken) {
   const user = await User.findOneAndUpdate(
     { _id: userId, isActive: true, refreshTokenHash: hashToken(refreshToken) },
     { refreshTokenHash: hashToken(nextRefreshToken) },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   if (!user) {

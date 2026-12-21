@@ -8,7 +8,7 @@ import { useUpdateStock } from '../hooks';
 
 const stockSchema = z.object({
   stock: z
-    .number({ invalid_type_error: 'Enter a number' })
+    .number({ error: 'Enter a number' })
     .int('Whole numbers only')
     .min(0, 'Cannot be negative'),
 });

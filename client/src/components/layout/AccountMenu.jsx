@@ -1,7 +1,7 @@
 import { ChevronDown, CircleUserRound } from 'lucide-react';
 import { useCallback, useId, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { useLogout } from '@/features/auth/hooks';
 import { useDismiss } from '@/hooks/useDismiss';
 import { selectIsAdmin, selectUser, useAuthStore } from '@/stores/authStore';

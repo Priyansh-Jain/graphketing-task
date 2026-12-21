@@ -131,7 +131,7 @@ async function markOrderPaid({ orderId, paymentIntentId, eventId }) {
       return Order.findOneAndUpdate(
         { _id: orderId, status: ORDER_STATUS.PENDING },
         { status: ORDER_STATUS.PAID, paidAt: new Date(), paymentIntentId },
-        { new: true, session },
+        { returnDocument: 'after', session },
       );
     });
   } catch (error) {

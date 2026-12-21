@@ -124,7 +124,7 @@ export async function advanceOrderStatus(orderId, nextStatus) {
   const order = await Order.findOneAndUpdate(
     { _id: orderId, status: requiredStatus },
     { status: nextStatus },
-    { new: true },
+    { returnDocument: 'after' },
   ).populate(CUSTOMER_SUMMARY);
   if (order) return order;
 
@@ -147,7 +147,7 @@ async function reserveStock(productId, quantity, session) {
   const product = await Product.findOneAndUpdate(
     { _id: productId, isDeleted: false, stock: { $gte: quantity } },
     { $inc: { stock: -quantity } },
-    { new: true, session },
+    { returnDocument: 'after', session },
   );
   if (!product) throw await insufficientStockError(productId, session);
 
@@ -182,7 +182,7 @@ async function insufficientStockError(productId, session) {
  */
 async function cancelAndRestock(filter) {
   const orderBeforeCancel = await withTransaction(async (session) => {
-    // Without `new: true` this returns the order as it was BEFORE the update,
+    // By default (no `returnDocument: 'after'`) this returns the order as it was BEFORE the update,
     // which is how we know below whether it had already been paid.
     const order = await Order.findOneAndUpdate(
       filter,

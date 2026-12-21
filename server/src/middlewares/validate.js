@@ -1,3 +1,4 @@
+import '../config/validationMessages.js';
 import { ApiError } from '../utils/ApiError.js';
 
 const REQUEST_PARTS = ['params', 'query', 'body'];

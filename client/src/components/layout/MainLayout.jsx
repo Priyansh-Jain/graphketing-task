@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router';
 import { PageLoader } from '@/components/ui/Spinner';
 import { CartDrawer } from '@/features/cart/components/CartDrawer';
 import { Footer } from './Footer';
