@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import Stripe from 'stripe';
 import { logger } from '../config/logger.js';
 import { ApiError } from '../utils/ApiError.js';
 
@@ -23,6 +24,10 @@ function toApiError(error) {
   if (error.code === DUPLICATE_KEY_CODE) {
     const field = Object.keys(error.keyPattern ?? {})[0] ?? 'value';
     return ApiError.conflict(`A record with this ${field} already exists`);
+  }
+
+  if (error instanceof Stripe.errors.StripeError) {
+    return new ApiError(502, 'The payment provider could not be reached. Please try again.');
   }
 
   // Raised by express.json() for an unparsable or oversized request body.
