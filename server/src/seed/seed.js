@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { logger } from '../config/logger.js';
 import { seedCatalog } from './catalog.seed.js';
+import { seedOrders, seedReviews } from './orders.seed.js';
 import { seedUsers } from './users.seed.js';
 
 /**
@@ -18,9 +19,17 @@ async function seed() {
 
   const { customers } = await seedUsers(credentials);
   const { categories, products } = await seedCatalog();
+  const orders = await seedOrders({ customers, products });
+  const reviewCount = await seedReviews(orders);
 
   logger.info(
-    { users: customers.length + 1, categories: categories.length, products: products.length },
+    {
+      users: customers.length + 1,
+      categories: categories.length,
+      products: products.length,
+      orders: orders.length,
+      reviews: reviewCount,
+    },
     'Database seeded',
   );
   logger.info(`Admin login:    ${credentials.adminEmail}`);
