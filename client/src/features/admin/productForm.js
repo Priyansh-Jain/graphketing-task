@@ -27,11 +27,11 @@ export const productFormSchema = z.object({
     .refine((price) => dollarsToCents(price) > 0, 'Price must be greater than 0'),
   category: z.string().min(1, 'Choose a category'),
   stock: z
-    .number({ invalid_type_error: 'Enter the stock' })
+    .number({ error: 'Enter the stock' })
     .int('Stock must be a whole number')
     .min(0, 'Stock cannot be negative'),
   sku: z.string().trim().min(3, 'SKU must be at least 3 characters').max(40),
-  images: z.array(z.string().url()).max(MAX_PRODUCT_IMAGES),
+  images: z.array(z.url()).max(MAX_PRODUCT_IMAGES),
 });
 
 const EMPTY_FORM = {

@@ -1,5 +1,5 @@
 import { ShoppingCart, Store } from 'lucide-react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router';
 import { ButtonLink } from '@/components/ui/Button';
 import { useCart } from '@/features/cart/hooks';
 import { selectIsAuthenticated, useAuthStore } from '@/stores/authStore';
