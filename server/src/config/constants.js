@@ -19,10 +19,13 @@ export const ORDER_STATUS = Object.freeze({
 /** A customer may cancel only before the order ships. */
 export const CANCELLABLE_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.PAID];
 
-/** Fulfilment moves strictly forward: the key is the status an order must be in to reach the value. */
-export const FULFILMENT_TRANSITIONS = Object.freeze({
-  [ORDER_STATUS.PAID]: ORDER_STATUS.SHIPPED,
-  [ORDER_STATUS.SHIPPED]: ORDER_STATUS.DELIVERED,
+/**
+ * Fulfilment moves strictly forward.
+ * Key: the status an admin moves an order to. Value: the status it must currently be in.
+ */
+export const FULFILMENT_FLOW = Object.freeze({
+  [ORDER_STATUS.SHIPPED]: ORDER_STATUS.PAID,
+  [ORDER_STATUS.DELIVERED]: ORDER_STATUS.SHIPPED,
 });
 
 /** Orders in these statuses have been paid for, so they count towards revenue and sales. */
