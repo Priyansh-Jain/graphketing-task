@@ -7,7 +7,7 @@ export const addressFields = {
   city: { type: String, required: true, trim: true },
   state: { type: String, required: true, trim: true },
   postalCode: { type: String, required: true, trim: true },
-  country: { type: String, required: true, trim: true },
+  country: { type: String, required: true, trim: true }, // two-letter ISO code, for example "US"
 };
 
 export const addressSchema = new Schema(addressFields, { _id: false });

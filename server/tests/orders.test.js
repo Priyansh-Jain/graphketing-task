@@ -10,6 +10,7 @@ import {
   getStock,
   orderProduct,
   placeOrder,
+  SHIPPING_ADDRESS,
 } from './helpers/factories.js';
 import { mockStripe, sendPaymentSucceeded } from './helpers/stripe.js';
 import { useTestDatabase } from './helpers/testDatabase.js';
@@ -84,6 +85,18 @@ describe('Placing an order', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Your cart is empty');
+  });
+
+  it('rejects a shipping country that is not a two-letter country code', async () => {
+    const customer = await createUser();
+    await addToCart(customer, await createProduct());
+
+    const response = await placeOrder(customer, { ...SHIPPING_ADDRESS, country: 'United States' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.errors).toEqual([
+      { field: 'shippingAddress.country', message: 'Choose a country from the list' },
+    ]);
   });
 });
 

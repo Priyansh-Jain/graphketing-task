@@ -201,7 +201,7 @@ paths:
                       city: San Francisco
                       state: CA
                       postalCode: '94107'
-                      country: United States
+                      country: US
                     isActive: true
                     createdAt: '2026-12-21T11:27:47.488Z'
                     updatedAt: '2026-12-21T12:14:25.402Z'
@@ -398,7 +398,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   isActive: true
                   createdAt: '2026-12-21T11:27:47.488Z'
                   updatedAt: '2026-12-21T12:30:45.293Z'
@@ -427,7 +427,7 @@ paths:
                 city: San Francisco
                 state: CA
                 postalCode: '94107'
-                country: United States
+                country: US
       responses:
         '200':
           description: The updated user.
@@ -449,7 +449,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   isActive: true
                   createdAt: '2026-12-21T11:27:47.488Z'
                   updatedAt: '2026-12-21T13:02:40.019Z'
@@ -1563,7 +1563,7 @@ paths:
                 city: San Francisco
                 state: CA
                 postalCode: '94107'
-                country: United States
+                country: US
       responses:
         '201':
           description: The new order. `user` and each line's `product` are ids.
@@ -1589,7 +1589,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   subtotal: 2499
                   shipping: 499
                   total: 2998
@@ -1672,7 +1672,7 @@ paths:
                       city: San Francisco
                       state: CA
                       postalCode: '94107'
-                      country: United States
+                      country: US
                     subtotal: 9997
                     shipping: 0
                     total: 9997
@@ -1753,7 +1753,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   subtotal: 9997
                   shipping: 0
                   total: 9997
@@ -1818,7 +1818,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   subtotal: 399998
                   shipping: 0
                   total: 399998
@@ -2165,7 +2165,7 @@ paths:
                       city: San Francisco
                       state: CA
                       postalCode: '94107'
-                      country: United States
+                      country: US
                     isActive: true
                     createdAt: '2026-12-21T11:27:47.488Z'
                     updatedAt: '2026-12-21T12:11:43.687Z'
@@ -2228,7 +2228,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   isActive: false
                   createdAt: '2026-12-21T11:27:47.488Z'
                   updatedAt: '2026-12-21T13:20:11.530Z'
@@ -2322,7 +2322,7 @@ paths:
                       city: San Francisco
                       state: CA
                       postalCode: '94107'
-                      country: United States
+                      country: US
                     subtotal: 9997
                     shipping: 0
                     total: 9997
@@ -2408,7 +2408,7 @@ paths:
                     city: San Francisco
                     state: CA
                     postalCode: '94107'
-                    country: United States
+                    country: US
                   subtotal: 9997
                   shipping: 0
                   total: 9997
@@ -2718,8 +2718,9 @@ components:
           maxLength: 12
         country:
           type: string
-          minLength: 2
-          maxLength: 56
+          description: Two-letter ISO 3166-1 country code.
+          pattern: '^[A-Z]{2}$'
+          example: US
     ShippingAddress:
       description: An address plus the name of the recipient. Stored on the order as a copy.
       allOf:

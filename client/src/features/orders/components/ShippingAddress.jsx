@@ -1,3 +1,5 @@
+import { countryName } from '@/lib/countries';
+
 /** A postal address written out the way it appears on a parcel. */
 export function ShippingAddress({ address }) {
   return (
@@ -14,7 +16,7 @@ export function ShippingAddress({ address }) {
       <br />
       {address.city}, {address.state} {address.postalCode}
       <br />
-      {address.country}
+      {countryName(address.country)}
     </address>
   );
 }

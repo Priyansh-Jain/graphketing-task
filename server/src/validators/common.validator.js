@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COUNTRY_CODES } from '../config/countries.js';
 
 /** Building blocks reused by the feature validators. */
 
@@ -24,5 +25,6 @@ export const addressSchema = z.object({
   city: z.string().trim().min(1, 'City is required').max(80),
   state: z.string().trim().min(1, 'State is required').max(80),
   postalCode: z.string().trim().min(3, 'Postal code is required').max(12),
-  country: z.string().trim().min(2, 'Country is required').max(56),
+  // A two-letter code such as "US". The client offers the countries in a dropdown.
+  country: z.enum(COUNTRY_CODES, { error: 'Choose a country from the list' }),
 });

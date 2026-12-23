@@ -25,7 +25,7 @@ export const addressSchema = z.object({
   city: z.string().trim().min(1, 'City is required').max(80),
   state: z.string().trim().min(1, 'State is required').max(80),
   postalCode: z.string().trim().min(3, 'Postal code is required').max(12),
-  country: z.string().trim().min(2, 'Country is required').max(56),
+  country: z.string().length(2, 'Country is required'), // a two-letter code, chosen from a dropdown
 });
 
 export const EMPTY_ADDRESS = {

@@ -154,7 +154,7 @@ Model: [`User.js`](../server/src/models/User.js)
 | `refreshTokenHash`       | String             | SHA-256 hash of the one refresh token that is currently valid. **Hidden**: `select: false`. Absent when the user has no session. |
 | `createdAt`, `updatedAt` | Date               | Set by Mongoose.                                                                                                                 |
 
-Embedded `Address` (no `_id`): `line1`, `city`, `state`, `postalCode`, `country` are required trimmed strings; `line2` is optional.
+Embedded `Address` (no `_id`): `line1`, `city`, `state`, `postalCode`, `country` are required trimmed strings; `line2` is optional. `country` is a two-letter ISO 3166-1 code such as `US`, the format Stripe needs.
 
 | Index            | Purpose                                         |
 | ---------------- | ----------------------------------------------- |
