@@ -4,12 +4,12 @@ A small but complete online shop: customers browse products, fill a cart, pay wi
 follow their orders; admins manage products, orders and users. Built for the
 _E-Commerce Mini Store – Developer Assessment Task_.
 
-|                     |                                                                               |
-| ------------------- | ----------------------------------------------------------------------------- |
-| **Live demo**       | _add the deployed URL here_ ([how to deploy](docs/deployment.md))             |
-| **API reference**   | [docs/openapi.yaml](docs/openapi.yaml), also served by the API at `/api/docs` |
-| **Database schema** | [docs/data-model.md](docs/data-model.md) (ER diagram)                         |
-| **Deployment**      | [docs/deployment.md](docs/deployment.md)                                      |
+|                     |                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Live demo**       | <https://mini-store-3tt6.onrender.com> (free hosting: the first visit can take up to a minute to wake the server) |
+| **API reference**   | [docs/openapi.yaml](docs/openapi.yaml), also served by the API at `/api/docs`                                     |
+| **Database schema** | [docs/data-model.md](docs/data-model.md) (ER diagram)                                                             |
+| **Deployment**      | [docs/deployment.md](docs/deployment.md)                                                                          |
 
 ## Contents
 
