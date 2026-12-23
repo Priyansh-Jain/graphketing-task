@@ -13,8 +13,8 @@ async function seed() {
   const credentials = readSeedCredentials();
 
   await connectDatabase();
-  await mongoose.connection.dropDatabase();
-  // Recreate the indexes that were dropped with the database before inserting anything.
+  await dropAllCollections();
+  // Recreate the indexes that were dropped with the collections before inserting anything.
   await Promise.all(Object.values(mongoose.models).map((Model) => Model.syncIndexes()));
 
   const { customers } = await seedUsers(credentials);
@@ -36,6 +36,15 @@ async function seed() {
   logger.info(`Customer login: ${customers[0].email}`);
 
   await disconnectDatabase();
+}
+
+/**
+ * Empties the database one collection at a time. Dropping the whole database in one call
+ * needs an admin role, which a hosted database user (MongoDB Atlas) normally does not have.
+ */
+async function dropAllCollections() {
+  const collections = await mongoose.connection.db.collections();
+  await Promise.all(collections.map((collection) => collection.drop()));
 }
 
 /** The seed credentials come from the environment, so no password lives in the repository. */
