@@ -140,6 +140,10 @@ in every status and 16 reviews, so every page has something to show.
 The passwords come from `server/.env`, so none is stored in the repository.
 `customer@ministore.dev` has delivered orders, which makes it the account to try reviews with.
 
+The [live demo](https://mini-store-3tt6.onrender.com) has the same accounts. Their passwords are
+sent together with the submission instead of being published here; anyone can also register a
+new customer account there.
+
 ## Stripe test mode
 
 1. Copy the test keys from <https://dashboard.stripe.com/test/apikeys>: the secret key goes to
@@ -190,8 +194,8 @@ docker compose run --rm api npm run seed
 ## Tests and CI
 
 ```bash
-cd server && npm test       # 57 tests: Jest + Supertest against an in-memory replica set
-cd client && npm test       # 43 tests: Vitest + React Testing Library
+cd server && npm test       # 59 tests: Jest + Supertest against an in-memory replica set
+cd client && npm test       # 46 tests: Vitest + React Testing Library
 npm run lint                # in either folder
 ```
 
@@ -209,7 +213,7 @@ What the tests cover:
   API client's refresh-once-and-retry logic, the URL filters and the dollars-to-cents conversion.
 
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint and tests for
-both apps, and a production build of the client, on every pull request.
+both apps, and a production build of the client, on every pull request and every push to `main`.
 
 ## Project structure
 
