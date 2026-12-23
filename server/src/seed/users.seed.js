@@ -7,7 +7,7 @@ const DEMO_ADDRESS = {
   city: 'San Francisco',
   state: 'CA',
   postalCode: '94107',
-  country: 'United States',
+  country: 'US',
 };
 
 const DEMO_CUSTOMERS = [

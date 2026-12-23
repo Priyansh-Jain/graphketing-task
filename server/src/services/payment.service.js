@@ -11,6 +11,7 @@ import { withTransaction } from '../utils/withTransaction.js';
 const PAYMENT_SUCCEEDED_EVENT = 'payment_intent.succeeded';
 const PAYMENT_SUCCEEDED_STATUS = 'succeeded';
 const DUPLICATE_KEY_CODE = 11000;
+const MAX_DESCRIPTION_LENGTH = 500; // keeps the description of a very large order short
 
 /**
  * Everything that involves money moving. This is the only file that talks to Stripe.
@@ -50,6 +51,10 @@ export async function createPaymentIntent(orderId, userId) {
       automatic_payment_methods: { enabled: true },
       // Read back by the webhook to find the order this payment belongs to.
       metadata: { orderId: order.id },
+      // What was bought and where it goes. Stripe shows both in its dashboard, and it refuses
+      // some international payments without them (for example for accounts based in India).
+      description: describeOrder(order),
+      shipping: toStripeShipping(order.shippingAddress),
     },
     // If this request is repeated, Stripe returns the same intent instead of creating a second one.
     { idempotencyKey: `order-${order.id}` },
@@ -110,6 +115,22 @@ export async function releasePayment({ paymentIntentId, wasPaid }) {
   } catch (error) {
     logger.error({ err: error, paymentIntentId, wasPaid }, 'Could not release the Stripe payment');
   }
+}
+
+/** @example "Mini Store order #23A4B446: 1 x iPhone 13 Pro, 2 x Plant Pot" */
+function describeOrder(order) {
+  const orderNumber = order.id.slice(-8).toUpperCase();
+  const items = order.items.map((item) => `${item.quantity} x ${item.name}`).join(', ');
+
+  return `Mini Store order #${orderNumber}: ${items}`.slice(0, MAX_DESCRIPTION_LENGTH);
+}
+
+/** The order's shipping address, with the field names Stripe uses. */
+function toStripeShipping({ fullName, line1, line2, city, state, postalCode, country }) {
+  const address = { line1, city, state, postal_code: postalCode, country };
+  if (line2) address.line2 = line2; // Stripe rejects an empty value, so it is left out instead
+
+  return { name: fullName, address };
 }
 
 /**

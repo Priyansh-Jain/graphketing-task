@@ -17,7 +17,7 @@ export const SHIPPING_ADDRESS = {
   city: 'Testville',
   state: 'CA',
   postalCode: '94107',
-  country: 'United States',
+  country: 'US',
 };
 
 /**
@@ -65,11 +65,8 @@ export function addToCart(customer, product, quantity = 1) {
     .send({ productId: product.id, quantity });
 }
 
-export function placeOrder(customer) {
-  return request(app)
-    .post('/api/orders')
-    .set(customer.auth)
-    .send({ shippingAddress: SHIPPING_ADDRESS });
+export function placeOrder(customer, shippingAddress = SHIPPING_ADDRESS) {
+  return request(app).post('/api/orders').set(customer.auth).send({ shippingAddress });
 }
 
 /** Adds one product to the customer's cart and places the order. Returns the created order. */

@@ -1,4 +1,6 @@
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { COUNTRIES } from '@/lib/countries';
 
 /**
  * The address inputs, shared by the profile page and the checkout.
@@ -39,12 +41,19 @@ export function AddressFields({ register, errors }) {
         error={errors.postalCode?.message}
         {...register('postalCode')}
       />
-      <Input
+      <Select
         label="Country"
-        autoComplete="country-name"
+        autoComplete="country"
         error={errors.country?.message}
         {...register('country')}
-      />
+      >
+        <option value="">Select a country</option>
+        {COUNTRIES.map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name}
+          </option>
+        ))}
+      </Select>
     </div>
   );
 }

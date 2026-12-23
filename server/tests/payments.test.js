@@ -49,6 +49,31 @@ describe('Payment intent', () => {
     );
   });
 
+  it('tells Stripe what was bought and where it ships', async () => {
+    const customer = await createUser();
+    const product = await createProduct();
+    const order = await orderProduct(customer, product, 2);
+
+    await createIntent(customer, order);
+
+    expect(stripeMock.createIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: `Mini Store order #${order._id.slice(-8).toUpperCase()}: 2 x ${product.name}`,
+        shipping: {
+          name: 'Test Customer',
+          address: {
+            line1: '1 Test Street',
+            city: 'Testville',
+            state: 'CA',
+            postal_code: '94107',
+            country: 'US',
+          },
+        },
+      }),
+      expect.anything(),
+    );
+  });
+
   it('reuses the same intent when the customer retries the payment', async () => {
     const customer = await createUser();
     const order = await orderProduct(customer, await createProduct());
